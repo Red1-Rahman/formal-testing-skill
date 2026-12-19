@@ -1,0 +1,7 @@
+interface:
+  display_name: "Formal Testing"
+  short_description: "Prove code correct for all inputs with Lean 4, Dafny, Kani"
+  default_prompt: "Use $formal-testing to write a spec and prove this function correct for all inputs."
+
+policy:
+  allow_implicit_invocation: true
