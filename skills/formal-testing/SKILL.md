@@ -146,12 +146,23 @@ tests/unit|integration|e2e/            <- unchanged
 Do not modify files inside the skill folder while using it. Project-specific proofs go in
 `verification/`.
 
-## Working in environments without a shell
+## Where checking can actually run
 
-In a plain chat (no file access or no way to run tools), do steps 1 to 3 and 5's reasoning
-checklist, write the spec and the Lean/Dafny code in the reply, and state clearly that it was
-not machine-checked here. Give the exact commands for the user to run. Never present
-unchecked proof text as verified.
+Check what the environment can do before promising verification:
+
+- **Local shell, CI, or a sandbox with a shell** (Claude Code, Codex, claude.ai with Code
+  Execution enabled): run the prover and `audit_proofs.py` for real and report the output.
+- **Sandbox with restricted network**: the prover may not install the usual way. For Lean,
+  `elan` needs `release.lean-lang.org`, which allow-listed sandboxes can block. If
+  `github.com` is reachable, download the toolchain tarball from the `leanprover/lean4`
+  GitHub releases (`lean-<version>-linux.tar.zst`, unpack with `zstd` or Python's
+  `zstandard`), add its `bin/` to `PATH`, and run `lake build`. If nothing can be installed,
+  say so and fall back to the next bullet.
+- **No shell at all** (plain chat): do steps 1 to 3 and the reasoning checklist in step 5,
+  write the spec and the Lean/Dafny code in the reply, and state clearly that it was not
+  machine-checked here. Give the exact commands for the user to run.
+
+Never present unchecked proof text as verified.
 
 ## Reference files (read only when needed)
 
