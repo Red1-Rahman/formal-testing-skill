@@ -27,6 +27,8 @@ without slowing the pipeline or duplicating work across operating systems.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # check_sync.py needs history to compare against synced commits
 
       # --- Lean 4 -------------------------------------------------------
       - name: Install elan (Lean toolchain manager)
@@ -52,6 +54,11 @@ without slowing the pipeline or duplicating work across operating systems.
           python-version: "3.x"
       - name: Audit proofs for sorry/axiom/admit
         run: python .agents/skills/formal-testing/scripts/audit_proofs.py verification/
+
+      # --- Staleness check: covered code changed since the proof was confirmed ---
+      - name: Check proofs are in sync with code
+        run: python .agents/skills/formal-testing/scripts/check_sync.py --warn-only
+        # drop --warn-only once the team trusts it, so stale proofs block merges
 ```
 
 Pin third-party actions to a commit SHA if the repo's policy requires it. A community
@@ -88,6 +95,7 @@ A simple pattern is a `changes` job using `dorny/paths-filter`, then
 ```
 cd verification/lean && lake build
 python .agents/skills/formal-testing/scripts/audit_proofs.py verification/
+python .agents/skills/formal-testing/scripts/check_sync.py
 ```
 Because the user's primary workstation is Windows and CI proofs run on Ubuntu only, a green
 local `lake build` on Windows plus a green Ubuntu job is the whole check; no
