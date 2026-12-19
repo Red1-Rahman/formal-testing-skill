@@ -56,6 +56,7 @@ Ask in natural language, for example:
 | `references/` | spec-writing guide, tool selection by language, Lean 4 guide, CI recipes |
 | `assets/lean-template/` | Lean 4 project with a compile-tested buffer-copy proof (pinned Lean v4.37.1) |
 | `scripts/audit_proofs.py` | fails on `sorry`/`axiom`/`admit`/`Admitted`/`assume` etc. (Python 3 only, any OS) |
+| `scripts/check_sync.py` | flags proofs whose covered code changed since they were last confirmed (needs git) |
 
 ## Honest limits
 
