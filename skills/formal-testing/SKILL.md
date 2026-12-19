@@ -38,6 +38,26 @@ Poor targets are UI, glue code, I/O-heavy orchestration and anything whose "corr
 matter of taste. If the target is poor, say so and recommend stronger tests or fuzzing
 instead. Being honest here is more useful than producing a proof of something trivial.
 
+#### No target named? Pick one from the code
+
+If the user asks to "verify something" without naming a function, choose from the repo
+instead of asking them to hunt for it. Ask only what you cannot observe.
+
+1. **Scan for candidates**: parsers and decoders, copy/slice/index arithmetic, `unsafe` or
+   manual memory handling, integer casts and size computations, state machines and retry
+   logic, permission checks, serialize/deserialize pairs, anything with a long history of
+   fixes (`git log --oneline -i --grep="fix\|overflow\|bounds\|crash"`), and code next to
+   `FIXME`/`TODO`/"assume" comments.
+2. **Rank** each by: harm if it is wrong (data loss, security, money), how little the
+   existing tests reach it (check coverage and what `tests/` actually exercise), and how
+   tractable it is to specify and prove. Choose the strongest target, not the easiest one;
+   a proof of something trivial is noise.
+3. **Propose the top one to three** with one line each (what it promises, why a bug here
+   hurts, why tests miss it, which tier and tool). If the user can answer, let them choose;
+   if running unattended, go with the top pick and say why in the report.
+4. **Verify one property at a time.** Finish one target (spec, proof, ledger, CI) before
+   starting a second.
+
 ### 2. Write the spec in plain language first
 
 Before any prover syntax, write 3 to 8 numbered properties in English with explicit
@@ -101,13 +121,30 @@ because they catch the classic ways a proof lies:
   gap.
 - **Edge values**: empty input, length 0, length equal to capacity, maximum integer.
 
-### 6. Keep a trust ledger
+### 6. Keep a trust ledger and a coverage record
 
-Create or update `verification/README.md` with one row per verified component:
-property in English, tool and version, what was verified (real code or model, with file
-and function), assumptions (platform, integer width, allocator, no concurrency), known
-limits, and how to reproduce. This file is what lets a future reader (or agent) know
-exactly what the proof does and does not mean. Template in `references/spec-writing.md`.
+Proofs rot silently: the code changes and the proof still passes, because it was only ever
+about the old model. Two files prevent this.
+
+- `verification/README.md` (human trust ledger): one row per verified component with the
+  property in English, tool and version, what was verified (real code or model, file and
+  function), assumptions (platform, integer width, allocator, no concurrency), known limits,
+  and how to reproduce.
+- `verification/coverage.json` (machine-readable coverage record): one entry per component
+  with `id`, `property`, `tool`, `artifact` (the proof/model file), `covers` (the real source
+  files the proof is about) and `synced_commit` (the commit at which someone confirmed the
+  proof still describes those files). Schema and example in `references/spec-writing.md`.
+
+Rules:
+- Create entries as `"synced_commit": "UNSYNCED"`, commit the code and the proof, then run
+  `python .agents/skills/formal-testing/scripts/check_sync.py --mark-synced <id>` to record
+  the commit. It refuses if covered files have uncommitted changes.
+- Run `python .agents/skills/formal-testing/scripts/check_sync.py` before and after any change
+  that touches covered files. A `STALE` line means the covered code moved since the proof was
+  last confirmed: re-read the changed code, update the model/proof if the behavior changed,
+  re-run the prover and the audit, and only then run `--mark-synced <id>`.
+- Never advance `synced_commit` just to silence the check. Moving it is a claim that the
+  proof matches the code at the new commit; make it only after actually comparing them.
 
 ### 7. Wire into CI next to the existing tests
 
@@ -121,6 +158,9 @@ Follow `references/ci-integration.md`. Defaults that fit the user's usual setup
 - Path-filter the job to `verification/**` and the verified source files, cache the
   toolchain, and keep Tier 0 and Tier 1 on every PR while heavy Tier 3 proofs may run
   nightly if they are slow.
+- Add the sync check (`check_sync.py`, needs `fetch-depth: 0`) so a PR that changes covered
+  code without revisiting the proof is flagged. Start with `--warn-only`, then make it
+  blocking once the team trusts it.
 - Do not let proofs replace the tests. Unit, integration and e2e tests remain the check that
   the proof's assumptions match the real system.
 
@@ -137,6 +177,7 @@ counterexample and fix the code, then add that input as a regression unit test t
 .agents/skills/formal-testing/   <- this skill (read-only for the project)
 verification/
   README.md                            <- trust ledger
+  coverage.json                        <- what each proof covers + synced commit
   lean/                                <- or dafny/, kani/, ... per tool
     lean-toolchain, lakefile.toml, Verification/*.lean
 tests/unit|integration|e2e/            <- unchanged
@@ -172,3 +213,4 @@ Never present unchecked proof text as verified.
 - `references/ci-integration.md`: GitHub Actions snippets, caching, tiering, local commands.
 - `assets/lean-template/`: compile-tested Lean 4 project with a buffer-copy proof to copy and adapt.
 - `scripts/audit_proofs.py`: scans for proof escape hatches; exits non-zero on findings.
+- `scripts/check_sync.py`: flags proofs whose covered code changed since they were last confirmed; `--mark-synced` records the new commit.
