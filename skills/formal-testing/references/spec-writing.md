@@ -8,7 +8,7 @@ is the hard part; proving is mostly mechanics. Do this before touching a prover.
 2. From English to quantifiers
 3. Worked example: copy bytes from a source into a buffer
 4. How specs lie (vacuity traps)
-5. Trust ledger template
+5. Trust ledger and coverage record
 
 ## 1. Property catalogue
 
@@ -71,7 +71,11 @@ A compile-tested Lean 4 version of 1 to 5 is in `assets/lean-template/Verificati
 - **Specification copied from the implementation**: if the spec is the same expression as the code, a bug in the code is a bug in the spec. Specify *what*, not *how* (use a simpler reference).
 - **Mutation check**: break the model on purpose (off-by-one, remove a guard). A good spec fails. If it still passes, strengthen it.
 
-## 5. Trust ledger template (`verification/README.md`)
+## 5. Trust ledger and coverage record
+
+Two files live in `verification/`: a human ledger and a machine-readable coverage record.
+
+### 5a. Human ledger (`verification/README.md`)
 
 ```markdown
 # Verification ledger
@@ -87,4 +91,33 @@ A compile-tested Lean 4 version of 1 to 5 is in `assets/lean-template/Verificati
 ## Reproduce
 cd verification/lean && lake build
 python .agents/skills/formal-testing/scripts/audit_proofs.py verification/
+python .agents/skills/formal-testing/scripts/check_sync.py
 ```
+
+### 5b. Coverage record (`verification/coverage.json`)
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "copy_into",
+      "property": "succeeds iff in bounds; window equals src prefix; bytes outside unchanged",
+      "tool": "Lean 4.37.1",
+      "artifact": "verification/lean/Verification/CopyBuffer.lean",
+      "covers": ["src/buf.rs"],
+      "synced_commit": "UNSYNCED"
+    }
+  ]
+}
+```
+
+- `covers` lists the real source files (or directories) the proof is about. List every file
+  whose behavior the model depends on, including helpers it calls, or drift will go unnoticed.
+- `synced_commit` starts as `UNSYNCED`. After committing code and proof together, run
+  `check_sync.py --mark-synced copy_into` to record the commit.
+- `check_sync.py` reports `STALE` when any covered file changed since that commit, committed
+  or not. Review the diff against the model, update the proof if behavior changed, then
+  `--mark-synced` again. Do not move the commit forward without actually comparing.
+- Entries for direct verification (Kani, Verus, Dafny) still apply: `covers` is the annotated
+  source, `artifact` is the harness or annotated file.
