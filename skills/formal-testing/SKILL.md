@@ -115,7 +115,14 @@ because they catch the classic ways a proof lies:
 - **Not vacuous**: show the preconditions are satisfiable (a concrete example that meets
   them), and that the conclusion is not trivially true. Add a deliberate-bug check: mutate
   the model (off-by-one, drop a bounds check) and confirm a theorem now fails. If nothing
-  breaks, the spec is too weak.
+  breaks, the spec is too weak. Read the error before trusting it: the failure must come
+  from the theorem you meant to break (for example the correctness proof), not from a typo,
+  a wrong witness or a different lemma in the same file. A mutation that fails for the wrong
+  reason proves nothing, so re-run it until the failing line is the intended one.
+- **Counterexamples are checked, not assumed**: before asserting a bug witness, compute it
+  by hand against the real code (including wraparound), then run the real code on it. A wrong
+  witness is a common slip, and the same input is the regression test you add after the fix:
+  it must fail on the buggy code and pass on the fixed code.
 - **Complete**: for "only X changes" claims, state both sides (the window changed correctly
   and everything outside it is untouched). Forgetting the frame condition is the most common
   gap.
