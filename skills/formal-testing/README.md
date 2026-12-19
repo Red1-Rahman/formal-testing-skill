@@ -37,6 +37,8 @@ and follow it. Proofs live in `verification/`.
 | Cursor | `AGENTS.md` pointer or a `.cursor/rules/formal-testing.mdc` rule that says the same |
 | Antigravity | `AGENTS.md`/workspace rule pointer |
 | claude.ai web chat | Upload the zip as a skill under Settings, or paste `SKILL.md` and attach the `references/` files you need. With Code Execution and File Creation enabled, Claude has a sandbox shell and can run `lake build` and the audit script, but its network is allow-listed, so installing a prover may need a workaround (see `SKILL.md`). With it disabled, Claude can write specs and proofs but cannot machine-check them; run the commands it gives you locally |
+| Gemini CLI | `npx skills add Red1-Rahman/formal-testing-skill -a gemini-cli`, or copy to `.agents/skills/` (or `.gemini/skills/` on versions that use it) |
+| Kimi Code CLI | Reads `.agents/skills/` at the repo root natively; `npx skills add ... -a kimi-cli` also works |
 
 A symlink avoids duplicates on macOS/Linux: `ln -s ../.agents/skills/formal-testing .claude/skills/formal-testing`.
 On Windows use `mklink /D` (needs Developer Mode or admin) or just copy the folder.
