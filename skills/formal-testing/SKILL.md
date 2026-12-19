@@ -1,0 +1,163 @@
+---
+name: formal-testing
+description: Formal testing (a.k.a. formal verification) - turn software behavior into precise specifications and prove them for ALL inputs instead of testing a handful. Use this skill whenever the user mentions formal verification, formal specification, proofs, Lean 4, Dafny, Verus, Kani, CBMC, Coq/Rocq, Isabelle, SMT/Z3, model checking, property-based testing, fuzzing gaps, "prove this function is correct", "cover every input", "hidden bugs unit tests miss", or asks to verify safety-critical or security-sensitive code such as parsers, serializers, buffer/memory handling, bounds and overflow logic, crypto helpers, state machines, protocols, or algorithms. Also use it when the user wants proofs wired into CI alongside unit/integration/e2e tests, even if they never say "formal". Works with any language and any coding agent.
+metadata:
+  author: Red1-Rahman (https://github.com/Red1-Rahman)
+---
+
+# Formal Testing
+
+Unit tests check a few inputs. A proof checks all of them. This skill helps you move a
+piece of software from "tested on examples" to "proved against a precise rule", using the
+lightest tool that gives a real guarantee, and then keep that proof alive in CI.
+
+The skill is technology-agnostic: nothing here depends on one language, one prover or one
+coding agent. Everything is plain Markdown plus one dependency-free Python script.
+
+## The one idea to keep in your head
+
+A proof only covers what the specification says, and only about the thing it was applied to.
+Two gaps decide whether the work is worth anything:
+
+1. **Spec gap**: is the rule the right rule? A proof of a wrong or vacuous spec is worthless.
+2. **Fidelity gap**: does the proof talk about the real code, or about a hand-written model of it?
+
+Every step below exists to shrink one of these gaps, and the final report must say honestly
+how big each remains. Never claim "the program is proven correct" without naming the property,
+the assumptions and whether real code or a model was verified.
+
+## Workflow
+
+### 1. Triage: is this worth proving?
+
+Proofs cost far more than tests, so aim them. Good targets are small, pure or
+well-isolated, and expensive to get wrong: bounds and index arithmetic, parsers and
+encoders, copy/slice/buffer routines, integer overflow, sorting/searching/data-structure
+invariants, state machines, permission checks, round-trip (serialize/deserialize) pairs.
+Poor targets are UI, glue code, I/O-heavy orchestration and anything whose "correct" is a
+matter of taste. If the target is poor, say so and recommend stronger tests or fuzzing
+instead. Being honest here is more useful than producing a proof of something trivial.
+
+### 2. Write the spec in plain language first
+
+Before any prover syntax, write 3 to 8 numbered properties in English with explicit
+quantifiers ("for every source of any length, every offset...") and get the user to confirm
+them. Use `references/spec-writing.md` for the property catalogue (safety, functional
+correctness, round-trip, idempotence, refinement against a simple model, and so on) and for
+the worked buffer-copy example. This is the highest-leverage step: most verification failures
+are spec failures.
+
+### 3. Pick a tier and a tool
+
+Choose the cheapest tier that gives a guarantee the user cares about. Read
+`references/tool-selection.md` for the language-by-language table. Summary of the ladder:
+
+| Tier | What you get | Typical tools | Cost |
+|---|---|---|---|
+| 0 | Many random inputs, no proof | Hypothesis, proptest, fast-check, fuzzers | minutes |
+| 1 | Proof for all inputs up to a size bound | Kani, CBMC, ESBMC, CrossHair | hours |
+| 2 | Proof for all inputs on the real code, mostly automated | Verus, Dafny, Frama-C/WP, Prusti, Creusot | days |
+| 3 | Interactive proof of anything, on a model or extracted code | Lean 4, Rocq/Coq, Isabelle | days to weeks |
+
+Rules of thumb:
+- Prefer a tool that verifies the **real source** (Tier 1 or 2) over proving a model, because
+  that closes the fidelity gap for free.
+- Use **Lean 4** (the user's stated preference) when the property is about an algorithm or
+  data structure that can be modelled cleanly, when no Tier 2 tool exists for the language
+  (Python, TypeScript), or when the theorem needs real mathematics. See `references/lean4.md`.
+- Mixing is normal: Tier 0 on the real code plus a Lean proof of the core algorithm beats
+  either alone.
+- Check that the tool is installed before promising anything. If it is not, say what to
+  install, never fake verification output.
+
+### 4. Build the model or annotate the code
+
+- **Direct verification** (Kani, Verus, Dafny...): add contracts (pre/postconditions,
+  invariants, decreases clauses) to the real code and run the tool.
+- **Model in Lean**: write a small, pure, total function that mirrors the real one, with
+  the same boundary behavior (what happens on out-of-range, empty, overflow). Keep it
+  visibly line-by-line comparable to the source and say so in a comment pointing at the
+  source file and function. Copy `assets/lean-template/` into `verification/lean/` to start.
+- Where a Lean proof must connect to real Rust, consider Aeneas or hax, which translate
+  Rust into a Lean model automatically (see `references/lean4.md`).
+- Model machine integers faithfully when overflow matters (`UInt8`, `UInt64`, `BitVec n`),
+  not `Nat`, or the proof silently assumes overflow cannot happen.
+
+### 5. Prove, and make the proof non-vacuous
+
+State each property as a theorem, then prove it. Work incrementally: state with the proof
+left unfinished, get it compiling, then fill gaps. Afterwards run these sanity checks,
+because they catch the classic ways a proof lies:
+
+- **No escape hatches**: run `python .agents/skills/formal-testing/scripts/audit_proofs.py verification/`.
+  It fails on `sorry`, `admit`, `Admitted`, `axiom`, `native_decide`, `assume` and similar.
+  Any hit must be justified in the trust ledger or removed.
+- **Not vacuous**: show the preconditions are satisfiable (a concrete example that meets
+  them), and that the conclusion is not trivially true. Add a deliberate-bug check: mutate
+  the model (off-by-one, drop a bounds check) and confirm a theorem now fails. If nothing
+  breaks, the spec is too weak.
+- **Complete**: for "only X changes" claims, state both sides (the window changed correctly
+  and everything outside it is untouched). Forgetting the frame condition is the most common
+  gap.
+- **Edge values**: empty input, length 0, length equal to capacity, maximum integer.
+
+### 6. Keep a trust ledger
+
+Create or update `verification/README.md` with one row per verified component:
+property in English, tool and version, what was verified (real code or model, with file
+and function), assumptions (platform, integer width, allocator, no concurrency), known
+limits, and how to reproduce. This file is what lets a future reader (or agent) know
+exactly what the proof does and does not mean. Template in `references/spec-writing.md`.
+
+### 7. Wire into CI next to the existing tests
+
+Follow `references/ci-integration.md`. Defaults that fit the user's usual setup
+(`tests/unit`, `tests/integration`, e2e, GitHub Actions on push and PR):
+- Proofs live in `verification/` and run in their own job, parallel to the test jobs.
+- Run on `ubuntu-latest` only. A proof is about mathematics, not about an operating system,
+  so repeating it on macOS or Windows adds latency and no assurance. Platform-dependent
+  facts (endianness, pointer width) belong in the stated assumptions, and the existing
+  cross-platform tests keep covering the real code on each OS.
+- Path-filter the job to `verification/**` and the verified source files, cache the
+  toolchain, and keep Tier 0 and Tier 1 on every PR while heavy Tier 3 proofs may run
+  nightly if they are slow.
+- Do not let proofs replace the tests. Unit, integration and e2e tests remain the check that
+  the proof's assumptions match the real system.
+
+### 8. Report
+
+End with a short report: properties proved (English), tool and tier, real code vs model,
+assumptions, anything unproved, how to run it locally and in CI, and the spec gap and
+fidelity gap in one sentence each. Be plain about limits. If the proof found a bug, show the
+counterexample and fix the code, then add that input as a regression unit test too.
+
+## Layout this skill expects in a project
+
+```
+.agents/skills/formal-testing/   <- this skill (read-only for the project)
+verification/
+  README.md                            <- trust ledger
+  lean/                                <- or dafny/, kani/, ... per tool
+    lean-toolchain, lakefile.toml, Verification/*.lean
+tests/unit|integration|e2e/            <- unchanged
+.github/workflows/ci.yml               <- gains a `verify` job
+```
+
+Do not modify files inside the skill folder while using it. Project-specific proofs go in
+`verification/`.
+
+## Working in environments without a shell
+
+In a plain chat (no file access or no way to run tools), do steps 1 to 3 and 5's reasoning
+checklist, write the spec and the Lean/Dafny code in the reply, and state clearly that it was
+not machine-checked here. Give the exact commands for the user to run. Never present
+unchecked proof text as verified.
+
+## Reference files (read only when needed)
+
+- `references/spec-writing.md`: turning behavior into properties, vacuity traps, ledger template, worked buffer-copy spec.
+- `references/tool-selection.md`: language to tool table, install hints, what each tool can and cannot prove.
+- `references/lean4.md`: Lean project setup, modelling patterns, tactic cheat sheet, Aeneas/hax, common errors.
+- `references/ci-integration.md`: GitHub Actions snippets, caching, tiering, local commands.
+- `assets/lean-template/`: compile-tested Lean 4 project with a buffer-copy proof to copy and adapt.
+- `scripts/audit_proofs.py`: scans for proof escape hatches; exits non-zero on findings.
