@@ -1,0 +1,12 @@
+{
+  "name": "formal-testing",
+  "owner": { "name": "Red1-Rahman", "url": "https://github.com/Red1-Rahman" },
+  "plugins": [
+    {
+      "name": "formal-testing",
+      "source": "./",
+      "description": "Prove software correct for all inputs (Lean 4, Dafny, Kani...) and run proofs in CI.",
+      "version": "1.0.0"
+    }
+  ]
+}
