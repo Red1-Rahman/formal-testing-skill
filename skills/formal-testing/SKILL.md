@@ -12,7 +12,8 @@ piece of software from "tested on examples" to "proved against a precise rule", 
 lightest tool that gives a real guarantee, and then keep that proof alive in CI.
 
 The skill is technology-agnostic: nothing here depends on one language, one prover or one
-coding agent. Everything is plain Markdown plus one dependency-free Python script.
+coding agent. Everything is plain Markdown plus small Python scripts that use only the standard library
+(one optional extra uses Pydantic).
 
 ## The one idea to keep in your head
 
@@ -82,13 +83,16 @@ Choose the cheapest tier that gives a guarantee the user cares about. Read
 Rules of thumb:
 - Prefer a tool that verifies the **real source** (Tier 1 or 2) over proving a model, because
   that closes the fidelity gap for free.
-- Use **Lean 4** (the user's stated preference) when the property is about an algorithm or
+- Default to **Lean 4** as the interactive prover (unless the project already uses Rocq or
+  Isabelle) when the property is about an algorithm or
   data structure that can be modelled cleanly, when no Tier 2 tool exists for the language
   (Python, TypeScript), or when the theorem needs real mathematics. See `references/lean4.md`.
 - Mixing is normal: Tier 0 on the real code plus a Lean proof of the core algorithm beats
   either alone.
 - Check that the tool is installed before promising anything. If it is not, say what to
-  install, never fake verification output.
+  install, never fake verification output. Do not install tools without the user's approval:
+  show the exact pinned command first (see `references/tool-selection.md`), and never pipe a
+  download into a shell.
 
 ### 4. Build the model or annotate the code
 
@@ -110,8 +114,13 @@ left unfinished, get it compiling, then fill gaps. Afterwards run these sanity c
 because they catch the classic ways a proof lies:
 
 - **No escape hatches**: run `python .agents/skills/formal-testing/scripts/audit_proofs.py verification/`.
-  It fails on `sorry`, `admit`, `Admitted`, `axiom`, `native_decide`, `assume` and similar.
-  Any hit must be justified in the trust ledger or removed.
+  It fails on `sorry`, `admit`, `Admitted`, `axiom` (with any attribute or modifier),
+  `opaque`, `partial`, `native_decide`, `assume` and similar, and it reports an unterminated
+  comment or string instead of silently skipping the rest of the file. Any hit must be
+  justified in the trust ledger or removed. This scan is only a fast first filter. For Lean
+  the authoritative check is `#print axioms`: generate it with `--emit-axiom-check`, build,
+  then run `audit_proofs.py --check-axiom-log build.log verification/`. Only `propext`,
+  `Classical.choice` and `Quot.sound` are acceptable (see `references/lean4.md`).
 - **Not vacuous**: show the preconditions are satisfiable (a concrete example that meets
   them), and that the conclusion is not trivially true. Add a deliberate-bug check: mutate
   the model (off-by-one, drop a bounds check) and confirm a theorem now fails. If nothing
@@ -149,14 +158,17 @@ Rules:
 - Run `python .agents/skills/formal-testing/scripts/check_sync.py` before and after any change
   that touches covered files. A `STALE` line means the covered code moved since the proof was
   last confirmed: re-read the changed code, update the model/proof if the behavior changed,
-  re-run the prover and the audit, and only then run `--mark-synced <id>`.
+  re-run the prover and the audit, and only then run `--mark-synced <id>`. A `REVIEW` line
+  means the proof file itself changed since the last sync: re-run the prover and the audit,
+  then mark it synced again.
 - Never advance `synced_commit` just to silence the check. Moving it is a claim that the
   proof matches the code at the new commit; make it only after actually comparing them.
 
 ### 7. Wire into CI next to the existing tests
 
-Follow `references/ci-integration.md`. Defaults that fit the user's usual setup
-(`tests/unit`, `tests/integration`, e2e, GitHub Actions on push and PR):
+Follow `references/ci-integration.md`. Defaults for a typical repository layout
+(`tests/unit`, `tests/integration`, e2e, GitHub Actions on push and PR); adapt them to the
+project's actual setup:
 - Proofs live in `verification/` and run in their own job, parallel to the test jobs.
 - Run on `ubuntu-latest` only. A proof is about mathematics, not about an operating system,
   so repeating it on macOS or Windows adds latency and no assurance. Platform-dependent
@@ -203,8 +215,9 @@ Check what the environment can do before promising verification:
 - **Sandbox with restricted network**: the prover may not install the usual way. For Lean,
   `elan` needs `release.lean-lang.org`, which allow-listed sandboxes can block. If
   `github.com` is reachable, download the toolchain tarball from the `leanprover/lean4`
-  GitHub releases (`lean-<version>-linux.tar.zst`, unpack with `zstd` or Python's
-  `zstandard`), add its `bin/` to `PATH`, and run `lake build`. If nothing can be installed,
+  GitHub releases (`lean-<version>-linux.tar.zst`, verify the SHA-256 digest shown on the
+  release asset, unpack with `zstd` or Python's `zstandard`), add its `bin/` to `PATH`, and
+  run `lake build`. If nothing can be installed,
   say so and fall back to the next bullet.
 - **No shell at all** (plain chat): do steps 1 to 3 and the reasoning checklist in step 5,
   write the spec and the Lean/Dafny code in the reply, and state clearly that it was not
@@ -219,5 +232,6 @@ Never present unchecked proof text as verified.
 - `references/lean4.md`: Lean project setup, modelling patterns, tactic cheat sheet, Aeneas/hax, common errors.
 - `references/ci-integration.md`: GitHub Actions snippets, caching, tiering, local commands.
 - `assets/lean-template/`: compile-tested Lean 4 project with a buffer-copy proof to copy and adapt.
-- `scripts/audit_proofs.py`: scans for proof escape hatches; exits non-zero on findings.
-- `scripts/check_sync.py`: flags proofs whose covered code changed since they were last confirmed; `--mark-synced` records the new commit.
+- `scripts/audit_proofs.py`: scans for proof escape hatches (comment and string aware); with `--emit-axiom-check` and `--check-axiom-log` it enforces Lean's `#print axioms` report. Exits non-zero on findings.
+- `scripts/check_sync.py`: flags proofs whose covered code changed since they were last confirmed; `--mark-synced` records the new commit. Works from any directory in the repo.
+- `scripts/validate_coverage.py`: optional Pydantic validator and JSON Schema for `coverage.json` (needs `pydantic>=2`).

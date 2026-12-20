@@ -79,6 +79,36 @@ or the infoview, and prefer many small lemmas to one giant proof.
 Avoid `native_decide` (trusts the compiler, adds an axiom) and `sorry`/`axiom` for anything
 you claim as proved.
 
+### Check which axioms a theorem really uses
+
+The kernel accepting a file is not enough: `sorry`, `native_decide`, `stop`, an `axiom`
+declared anywhere (including an imported file) and `opaque`/`partial` models all compile
+(some with only a warning). The authoritative check is `#print axioms`:
+
+```lean
+#print axioms copyInto_length
+-- 'copyInto_length' depends on axioms: [propext, Classical.choice, Quot.sound]
+```
+
+The three axioms shown are Lean's standard ones and are fine. Anything else is a red flag:
+`sorryAx` means an unfinished proof, `Lean.ofReduceBool` or a name ending in
+`native_decide.ax_...` means `native_decide`, and any other name is an assumption someone
+declared. A theorem that depends on none shows `does not depend on any axioms`.
+
+Do not write these lines by hand. Generate them and verify the build log:
+
+```
+python scripts/audit_proofs.py --emit-axiom-check verification/lean/Verification/AxiomCheck.lean verification/lean
+cd verification/lean && lake build 2>&1 | tee ../../build.log && cd ../..
+python scripts/audit_proofs.py --check-axiom-log build.log verification/
+```
+
+`AxiomCheck.lean` must be imported by the root module so a plain `lake build` prints the
+report. Regenerate it when theorems are added; the check fails if a theorem is missing from
+the log. The regex scan in `audit_proofs.py` is only a fast first filter: it misses
+anything hidden behind a macro or tactic such as `stop`, so never treat a clean scan as
+proof of soundness.
+
 ## 5. Connecting to real code
 
 - **Rust**: Aeneas translates safe Rust (via Charon) to a Lean model you can prove things
@@ -104,5 +134,6 @@ you claim as proved.
 
 ## 7. Lean in CI
 
-See `ci-integration.md`. In short: `leanprover/lean-action` or `elan` + `lake build`, cache
-`~/.elan` and `.lake`, run on ubuntu-latest, then run the audit script.
+See `ci-integration.md`. In short: pinned `leanprover/lean-action`, `lake build`, run on
+ubuntu-latest, then run the audit script with `--check-axiom-log` so the axiom report is
+enforced.

@@ -6,7 +6,7 @@ without slowing the pipeline or duplicating work across operating systems.
 ## Principles
 
 1. **Ubuntu only for proofs.** A proof is platform-independent mathematics; the model has no
-   OS. Running it on macOS/Windows adds minutes (Windows runners are slowest) and zero
+   OS. Running it on macOS or Windows adds minutes (Windows runners are slowest) and zero
    assurance. Platform-specific facts (endianness, pointer width, path rules) are recorded as
    assumptions, and the normal cross-platform test matrix keeps checking the real code.
 2. **Separate job, parallel to tests.** A failing proof should be visible on its own and not
@@ -14,56 +14,80 @@ without slowing the pipeline or duplicating work across operating systems.
 3. **Path-filter.** Run when `verification/**` or the verified source changes, plus a
    scheduled full run.
 4. **Cache the toolchain.** Lean, Kani and Dafny downloads dominate runtime.
-5. **Fail on escape hatches.** Always run `audit_proofs.py` so `sorry`/`axiom` cannot slip in.
+5. **Fail on escape hatches, authoritatively.** Run `audit_proofs.py` for the fast static
+   scan, and for Lean also verify the `#print axioms` report from the build log (below). The
+   static scan is a first filter; the axiom report is the check that cannot be talked around.
 6. **Tier the cost.** Tier 0 property tests in the normal test jobs; Tier 1/2 on PRs; slow
    Tier 3 nightly (`schedule`) and on changes to its files.
+7. **Supply chain hygiene.** Pin every action to a full commit SHA and every tool to an exact
+   version. Never pipe a download into a shell, and never install an unpinned tool. The
+   examples below follow this; refresh the SHAs deliberately, not automatically.
 
 ## GitHub Actions: add a job to `.github/workflows/ci.yml`
+
+Action SHAs below were current when this file was written. Keep the version comment next to
+each SHA so reviewers can see what is pinned, and update them in a dedicated PR.
 
 ```yaml
   verify:
     name: formal testing
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0   # check_sync.py needs history to compare against synced commits
+          persist-credentials: false
 
-      # --- Lean 4 -------------------------------------------------------
-      - name: Install elan (Lean toolchain manager)
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-
-      - name: Cache Lean toolchain and build
-        uses: actions/cache@v4
+      # --- Lean 4: installs the pinned toolchain, caches it, runs `lake build` --------
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee  # v1.7.1
         with:
-          path: |
-            ~/.elan
-            verification/lean/.lake
-          key: lean-${{ runner.os }}-${{ hashFiles('verification/lean/lean-toolchain', 'verification/lean/lake-manifest.json') }}
+          lake-package-directory: verification/lean
 
-      - name: Check proofs
+      # --- Lean axiom check: the authoritative escape-hatch test -----------------------
+      # Lake replays `#print axioms` output from cache, so this step is cheap and always
+      # produces the report.
+      - name: Capture build log
+        shell: bash
         working-directory: verification/lean
-        run: lake build
+        run: lake build 2>&1 | tee "$RUNNER_TEMP/lean-build.log"
 
-      # --- Escape-hatch audit (any prover) ------------------------------
-      - uses: actions/setup-python@v5
+      # --- Static scan (any prover) plus the axiom report ------------------------------
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.x"
-      - name: Audit proofs for sorry/axiom/admit
-        run: python .agents/skills/formal-testing/scripts/audit_proofs.py verification/
+          python-version: "3.12"
+      - name: Audit proofs (static scan and Lean axioms)
+        run: >
+          python .agents/skills/formal-testing/scripts/audit_proofs.py
+          --check-axiom-log "$RUNNER_TEMP/lean-build.log" verification/
 
-      # --- Staleness check: covered code changed since the proof was confirmed ---
+      # --- Staleness check: covered code changed since the proof was confirmed ---------
       - name: Check proofs are in sync with code
         run: python .agents/skills/formal-testing/scripts/check_sync.py --warn-only
         # drop --warn-only once the team trusts it, so stale proofs block merges
 ```
 
-Pin third-party actions to a commit SHA if the repo's policy requires it. A community
-action (`leanprover/lean-action`) can replace the elan, cache and build steps; check its
-current docs.
+Keep `Verification/AxiomCheck.lean` current by regenerating it whenever theorems are added:
+
+```
+python .agents/skills/formal-testing/scripts/audit_proofs.py \
+  --emit-axiom-check verification/lean/Verification/AxiomCheck.lean verification/lean
+```
+
+The audit fails if a theorem is missing from the build log, so a stale `AxiomCheck.lean`
+cannot hide a new proof. The root module must `import Verification.AxiomCheck` (the shipped
+template already does).
+
+`lean-action` also offers an optional `axiom-audit: true` input that runs a community tool
+over the whole project. It is a good extra layer, but it needs a recent Lean and is separate
+from the check above, so keep both if you can.
+
+If you cannot use `lean-action`, install the Lean toolchain manager (elan) from a pinned
+release of its official repository, verify the release checksum before running anything,
+and run `elan` with a pinned `lean-toolchain`. See the elan documentation for the current
+steps. Do not run an install script straight from a branch URL.
 
 ### Path filter, so the job only runs when relevant
 
@@ -75,31 +99,39 @@ on:
     - cron: "0 3 * * *"     # nightly full run
 ```
 Prefer job-level conditions over workflow-level `paths:` if the other jobs must always run.
-A simple pattern is a `changes` job using `dorny/paths-filter`, then
+A simple pattern is a `changes` job that diffs against the base branch, then
 `if: needs.changes.outputs.verification == 'true' || github.event_name == 'schedule'`.
 
 ### Other tools (drop-in steps)
 
+Pin versions the same way. Replace the `<...>` placeholders with exact versions you have
+tested locally.
+
 ```yaml
       # Kani (Rust, real code)
-      - uses: model-checking/kani-github-action@v1     # then: cargo kani
-      # CBMC
-      - run: sudo apt-get install -y cbmc && cbmc src/buf.c --bounds-check --pointer-check --unwind 20
-      # Dafny
-      - run: dotnet tool install --global dafny && dafny verify verification/dafny/*.dfy
+      - uses: model-checking/kani-github-action@ce6989a70f36d8353598fe0d6a2d24bff8ea0758  # v0.14.0
+        with:
+          working-directory: .
+      # CBMC: install an exact version, then run it
+      - run: sudo apt-get install -y cbmc=<exact-version>
+      - run: cbmc src/buf.c --bounds-check --pointer-check --unwind 20
+      # Dafny: exact version
+      - run: dotnet tool install --global dafny --version <exact-version>
+      - run: dafny verify verification/dafny/*.dfy
       # Property tests are just part of your normal test commands (pytest, cargo test, vitest).
 ```
 
 ## Local commands (Windows, macOS, Linux)
 
 ```
-cd verification/lean && lake build
-python .agents/skills/formal-testing/scripts/audit_proofs.py verification/
+cd verification/lean && lake build 2>&1 | tee ../../build.log
+python .agents/skills/formal-testing/scripts/audit_proofs.py --check-axiom-log build.log verification/
 python .agents/skills/formal-testing/scripts/check_sync.py
 ```
-Because the user's primary workstation is Windows and CI proofs run on Ubuntu only, a green
-local `lake build` on Windows plus a green Ubuntu job is the whole check; no
-windows-latest wait is needed. If Lean is not installed locally, run the verify job in CI.
+
+Proofs run on Ubuntu in CI, so a green local `lake build` on any OS plus a green Ubuntu job
+is the whole check; no extra OS matrix is needed. If the prover is not installed locally,
+rely on the CI verify job rather than installing tools without the user's approval.
 
 ## Making failures useful
 
@@ -107,4 +139,4 @@ windows-latest wait is needed. If Lean is not installed locally, run the verify 
 - When a proof breaks after a code change, treat it as a finding: either the code regressed
   or the model/spec is stale. Update both the model and the ledger row together.
 - Add a counterexample found by a prover (Kani, Dafny, CBMC print them) as a regular unit
-  test in `tests/unit/` so the bug stays dead on every OS.
+  test (for example under `tests/unit/`) so the bug stays dead on every OS.

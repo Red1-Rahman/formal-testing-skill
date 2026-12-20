@@ -8,7 +8,7 @@ Normal tests check 4 bytes, 10 bytes, 50 bytes. A proof covers every length. Thi
 guides your coding agent through that step with Lean 4, Dafny, Kani, Verus, CBMC and similar tools.
 
 It works with Claude Code, Codex, OpenCode, Cursor, GitHub Copilot, Antigravity, and the
-claude.ai web chat. It is plain Markdown plus one dependency-free Python script, so it is
+claude.ai web chat. It is plain Markdown plus small standard-library Python scripts, so it is
 not tied to any language or agent.
 
 ## Install
@@ -57,7 +57,7 @@ Ask in plain language:
    and asks you to confirm them before any prover code.
 3. **Picks the cheapest tool that works:** property tests, then bounded model checking
    (Kani, CBMC), then SMT-based verifiers (Verus, Dafny), then Lean 4 or Rocq.
-4. **Proves, then checks the proof is honest:** no `sorry`/`axiom`, not vacuous, a
+4. **Proves, then checks the proof is honest:** no `sorry`/`axiom` (checked with Lean's `#print axioms`), not vacuous, a
    deliberate-bug check, frame conditions covered.
 5. **Keeps a trust ledger** in `verification/README.md`: what was proved, real code or
    model, assumptions, how to reproduce.
@@ -76,12 +76,24 @@ skills/formal-testing/
 │   ├── lean4.md              Lean 4 setup, modelling, tactics
 │   └── ci-integration.md     GitHub Actions recipes
 ├── assets/lean-template/     compile-tested Lean 4 project (buffer-copy proof)
-└── scripts/audit_proofs.py   fails on sorry/axiom/admit/assume (Python 3, any OS)
+└── scripts/
+    ├── audit_proofs.py       escape-hatch scan plus Lean axiom report check (Python 3, any OS)
+    ├── check_sync.py         flags proofs whose covered code changed (needs git)
+    └── validate_coverage.py  optional Pydantic validator for coverage.json
+
+tests/                        unit tests for the scripts (python -m unittest discover -s tests)
+SECURITY.md                   what the scripts execute and what they never do
 ```
 
 The Lean template pins Lean `v4.37.1` and proves five properties of a "copy bytes into a
 buffer" model for every length: success iff in bounds, length preserved, window equals the
 source prefix, bytes before and after the window untouched.
+
+## Requirements
+
+Python 3.9 or later for the scripts, and git for `check_sync.py`. Nothing else is needed;
+`validate_coverage.py` additionally needs Pydantic v2 and is optional. Provers (Lean and so
+on) are installed separately, with your approval and at pinned versions.
 
 ## Honest limits
 

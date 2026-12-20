@@ -1,2 +1,6 @@
 .lake/
 lake-manifest.json
+__pycache__/
+*.pyc
+build.log
+.coverage-*.tmp

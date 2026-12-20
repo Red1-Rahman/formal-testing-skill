@@ -89,8 +89,8 @@ Two files live in `verification/`: a human ledger and a machine-readable coverag
 - Equivalence of model and Rust source (checked by review and by tests/unit/test_buf.rs).
 
 ## Reproduce
-cd verification/lean && lake build
-python .agents/skills/formal-testing/scripts/audit_proofs.py verification/
+cd verification/lean && lake build 2>&1 | tee ../../build.log
+python .agents/skills/formal-testing/scripts/audit_proofs.py --check-axiom-log build.log verification/
 python .agents/skills/formal-testing/scripts/check_sync.py
 ```
 
@@ -114,10 +114,23 @@ python .agents/skills/formal-testing/scripts/check_sync.py
 
 - `covers` lists the real source files (or directories) the proof is about. List every file
   whose behavior the model depends on, including helpers it calls, or drift will go unnoticed.
+- All paths are relative to the repository root and may not contain `..` or be absolute.
+  The scripts work from any directory inside the repository.
+- `notes` is an optional free-text field. Any other unknown field is rejected, which catches
+  typos such as `cover` for `covers`.
 - `synced_commit` starts as `UNSYNCED`. After committing code and proof together, run
-  `check_sync.py --mark-synced copy_into` to record the commit.
+  `check_sync.py --mark-synced copy_into` to record the commit. It must be `UNSYNCED` or a
+  hex commit hash.
 - `check_sync.py` reports `STALE` when any covered file changed since that commit, committed
-  or not. Review the diff against the model, update the proof if behavior changed, then
-  `--mark-synced` again. Do not move the commit forward without actually comparing.
+  or not, including renames. Review the diff against the model, update the proof if behavior
+  changed, then `--mark-synced` again. Do not move the commit forward without actually
+  comparing.
+- It also reports `REVIEW` when the proof artifact itself changed since the synced commit
+  (re-run the prover and the audit, then `--mark-synced`). Pass `--strict-artifacts` to make
+  that a failure.
 - Entries for direct verification (Kani, Verus, Dafny) still apply: `covers` is the annotated
   source, `artifact` is the harness or annotated file.
+- Optional: teams that use Pydantic can validate the file with
+  `scripts/validate_coverage.py` (typed models, clear error messages, `--json-schema` for
+  editor support). It enforces the same rules as `check_sync.py`, which needs only the
+  standard library.

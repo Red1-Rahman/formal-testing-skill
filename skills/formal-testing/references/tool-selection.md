@@ -52,16 +52,33 @@ willing to write the verified core in Dafny and call it from the host language.
 
 ## 3. Installing (typical)
 
-- Lean 4: install `elan` (https://github.com/leanprover/elan), then `lake build` in the project
-  fetches the pinned toolchain from `lean-toolchain`.
-- Kani: `cargo install --locked kani-verifier && cargo kani setup`.
-- Dafny: dotnet tool or release zip from the Dafny GitHub releases (needs a Z3 it bundles).
-- CBMC: package manager (`apt install cbmc`, `brew install cbmc`) or release binaries.
-- Hypothesis / fast-check / proptest: normal package managers.
-- CrossHair: `pip install crosshair-tool`.
+**Ask before installing anything.** Installing a tool runs third-party code on the user's
+machine. Show the exact pinned command first, wait for approval, and never install an
+unpinned or unverified tool. In a sandbox without approval or network access, write the spec
+and artifacts, and give the user the commands to run themselves (see the last paragraph).
 
-If the sandbox has no network or no install rights, say so, write the spec and artifacts,
-and give the user the run commands.
+Typical sources. Always choose an exact version and pin it (`<x.y.z>` below stands for the
+version you have tested):
+
+- Lean 4: the elan toolchain manager from the official repository (https://github.com/leanprover/elan),
+  taken from a release asset with its checksum verified, or from a system package. The
+  project's `lean-toolchain` file then pins the compiler, and `lake build` fetches exactly
+  that version.
+- Kani: the `kani-verifier` crate from crates.io at version `<x.y.z>` (use the locked
+  dependency set), followed by Kani's own one-time setup step.
+- Dafny: the `dafny` .NET global tool at version `<x.y.z>`, or the release zip from the Dafny
+  GitHub releases (it bundles the Z3 it needs).
+- CBMC: your system package manager at an exact package version, or a release binary with its
+  checksum checked.
+- Hypothesis / fast-check / proptest: the project's normal package manager, recorded in its
+  existing lock file.
+- CrossHair: the `crosshair-tool` package from PyPI at version `<x.y.z>`, preferably in a
+  virtual environment.
+
+Record the exact tool versions in the trust ledger so the result can be reproduced.
+
+If the sandbox has no network or no install rights, or the user has not approved an install,
+say so, write the spec and artifacts, and give the user the run commands.
 
 ## 4. Choosing between tiers
 

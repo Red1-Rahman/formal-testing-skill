@@ -57,8 +57,9 @@ Ask in natural language, for example:
 | `SKILL.md` | the workflow the agent follows |
 | `references/` | spec-writing guide, tool selection by language, Lean 4 guide, CI recipes |
 | `assets/lean-template/` | Lean 4 project with a compile-tested buffer-copy proof (pinned Lean v4.37.1) |
-| `scripts/audit_proofs.py` | fails on `sorry`/`axiom`/`admit`/`Admitted`/`assume` etc. (Python 3 only, any OS) |
-| `scripts/check_sync.py` | flags proofs whose covered code changed since they were last confirmed (needs git) |
+| `scripts/audit_proofs.py` | fails on `sorry`/`axiom`/`admit`/`Admitted`/`assume` etc. and verifies Lean's `#print axioms` report (Python 3 only, any OS) |
+| `scripts/check_sync.py` | flags proofs whose covered code changed since they were last confirmed (needs git, works from any subdirectory) |
+| `scripts/validate_coverage.py` | optional: validates `coverage.json` with Pydantic and prints its JSON Schema (needs `pydantic>=2`) |
 
 ## Honest limits
 
