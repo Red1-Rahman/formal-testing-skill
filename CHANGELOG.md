@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- `audit_proofs.py`: `--emit-axiom-check` now writes only a `.lean` file inside a Lean
+  project, never through a symlink, and never over a file it did not generate. Directory
+  scans no longer follow symlinks. Input files must be regular files. `module_name` no longer
+  crashes on a path outside the project.
+
 ## 1.1.0
 
 Security

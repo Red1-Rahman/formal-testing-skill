@@ -1,6 +1,6 @@
 {
   "name": "formal-testing",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Formal specification and proof workflow for any language.",
   "author": { "name": "Red1-Rahman", "url": "https://github.com/Red1-Rahman" }
 }
