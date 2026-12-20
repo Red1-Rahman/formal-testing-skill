@@ -163,7 +163,10 @@ class EdgeCases(RepoCase):
     def test_outside_a_repository_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as plain:
             os.chdir(plain)
-            code, _, err = self.run_sync()
+            try:
+                code, _, err = self.run_sync()
+            finally:
+                os.chdir(self.root)  # Windows cannot delete the current directory
         self.assertEqual(2, code)
         self.assertIn("not inside a git repository", err)
 
