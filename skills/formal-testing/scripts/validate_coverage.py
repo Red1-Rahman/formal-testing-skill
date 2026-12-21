@@ -92,7 +92,7 @@ class CoverageFile(BaseModel):
     entries: list[CoverageEntry]
 
     @model_validator(mode="after")
-    def _unique_ids(self) -> "CoverageFile":
+    def _unique_ids(self) -> CoverageFile:
         ids = [e.id for e in self.entries]
         dupes = sorted({i for i in ids if ids.count(i) > 1})
         if dupes:

@@ -77,17 +77,21 @@ skills/formal-testing/
 ├── SKILL.md                  workflow the agent follows
 ├── README.md                 notes for humans
 ├── references/
-│   ├── spec-writing.md       properties, vacuity traps, ledger template
+│   ├── spec-writing.md       properties, vacuity traps, ledger template, Tier 0 checklist
 │   ├── tool-selection.md     tool choice by language
 │   ├── lean4.md              Lean 4 setup, modelling, tactics
-│   └── ci-integration.md     GitHub Actions recipes
-├── assets/lean-template/     compile-tested Lean 4 project (buffer-copy proof)
+│   ├── ci-integration.md     GitHub Actions recipes (add a job, or standalone workflow)
+│   └── handoff-checklist.md  pre-handoff quality gate for generated artifacts
+├── assets/
+│   ├── lean-template/        compile-tested Lean 4 project (buffer-copy proof)
+│   └── tier0/                runnable property-test template (Hypothesis)
 └── scripts/
     ├── audit_proofs.py       escape-hatch scan plus Lean axiom report check (Python 3, any OS)
     ├── check_sync.py         flags proofs whose covered code changed (needs git)
     └── validate_coverage.py  optional Pydantic validator for coverage.json
 
 tests/                        unit tests for the scripts (python -m unittest discover -s tests)
+                              plus tests/fixtures/lean-forms, built with real Lean in CI
 SECURITY.md                   what the scripts execute and what they never do
 ```
 

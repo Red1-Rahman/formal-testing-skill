@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _helpers as h
 import audit_proofs as ap
@@ -340,6 +341,227 @@ class PathSafety(unittest.TestCase):
         stray = self.dir / "Stray.lean"
         stray.write_text("theorem s : True := trivial\n", encoding="utf-8")
         self.assertIsNone(ap.module_name(stray))
+
+
+def locked(*names):
+    """Make Path.read_text raise PermissionError for files with these names (works as root, too)."""
+    real = Path.read_text
+
+    def fake(self, *args, **kwargs):
+        if self.name in names:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    return mock.patch.object(Path, "read_text", fake)
+
+
+class FailClosed(unittest.TestCase):
+    """A read or traversal failure must stop the audit, never look like "no findings"."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        (self.dir / "lakefile.toml").write_text('name = "v"\n', encoding="utf-8")
+        (self.dir / "Good.lean").write_text("theorem good : True := trivial\n", encoding="utf-8")
+        (self.dir / "Locked.lean").write_text("theorem bad : True := sorry\n", encoding="utf-8")
+
+    def test_unreadable_proof_file(self):
+        with locked("Locked.lean"):
+            code, out, err = h.run_main(ap.main, [str(self.dir)])
+        self.assertEqual(2, code)
+        self.assertIn("cannot read", err)
+        self.assertIn("Locked.lean", err)
+        self.assertNotIn("OK", out)
+
+    def test_unreadable_directory(self):
+        err_obj = PermissionError(13, "Permission denied", str(self.dir))
+        with mock.patch("os.scandir", side_effect=err_obj):
+            code, out, err = h.run_main(ap.main, [str(self.dir)])
+        self.assertEqual(2, code)
+        self.assertIn("cannot read directory", err)
+        self.assertNotIn("OK", out)
+
+    def test_emit_stops_on_unreadable_file_and_writes_nothing(self):
+        out_file = self.dir / "AxiomCheck.lean"
+        with locked("Locked.lean"):
+            code, _, err = h.run_main(ap.main, ["--emit-axiom-check", str(out_file), str(self.dir)])
+        self.assertEqual(2, code)
+        self.assertIn("cannot read", err)
+        self.assertFalse(out_file.exists())
+
+    def test_axiom_log_check_stops_on_unreadable_file(self):
+        log = self.dir / "build.log"
+        log.write_text("'good' does not depend on any axioms\n", encoding="utf-8")
+        with locked("Locked.lean"):
+            code, out, err = h.run_main(ap.main, ["--check-axiom-log", str(log), str(self.dir)])
+        self.assertEqual(2, code)
+        self.assertNotIn("OK", out)
+
+    def test_unreadable_log_and_allow_file(self):
+        log = self.dir / "build.log"
+        log.write_text("x\n", encoding="utf-8")
+        with locked("build.log"):
+            code, _, err = h.run_main(ap.main, ["--check-axiom-log", str(log), str(self.dir)])
+        self.assertEqual(2, code)
+        allow = self.dir / "allow.txt"
+        allow.write_text("x\n", encoding="utf-8")
+        with locked("allow.txt"):
+            code, _, err = h.run_main(ap.main, ["--allow-file", str(allow), str(self.dir)])
+        self.assertEqual(2, code)
+        self.assertIn("cannot read", err)
+
+    def test_no_proof_files_is_an_error_not_a_green_result(self):
+        empty = self.dir / "empty"
+        empty.mkdir()
+        (empty / "notes.txt").write_text("hello\n", encoding="utf-8")
+        code, out, err = h.run_main(ap.main, [str(empty)])
+        self.assertEqual(2, code)
+        self.assertIn("nothing was audited", err)
+        self.assertNotIn("OK", out)
+
+    def test_missing_path(self):
+        code, _, err = h.run_main(ap.main, [str(self.dir / "does-not-exist")])
+        self.assertEqual(2, code)
+        self.assertIn("not found", err)
+
+    def test_unrecognised_declaration_is_fatal(self):
+        (self.dir / "Odd.lean").write_text("theorem\n  : True := trivial\n", encoding="utf-8")
+        for argv in (["--emit-axiom-check", "-"], ["--check-axiom-log", str(self.dir / "log.txt")]):
+            (self.dir / "log.txt").write_text("'good' does not depend on any axioms\n", encoding="utf-8")
+            code, _, err = h.run_main(ap.main, [*argv, str(self.dir)])
+            self.assertEqual(2, code, argv)
+            self.assertIn("cannot read the name", err)
+            self.assertIn("Odd.lean:1", err)
+
+
+class LeanDeclarationForms(unittest.TestCase):
+    def names(self, text):
+        return ap.public_theorems(text)
+
+    def test_quoted_names(self):
+        self.assertEqual(["«my thm»"], self.names("theorem «my thm» : True := trivial\n"))
+        self.assertEqual(["«plain»"], self.names("theorem «plain» : True := trivial\n"))
+        self.assertEqual(["«end»"], self.names("theorem «end» : True := trivial\n"))
+        self.assertEqual(["foo.«bar baz».qux"], self.names("theorem foo.«bar baz».qux : True := trivial\n"))
+        self.assertEqual(["«a.b»"], self.names("theorem «a.b» : True := trivial\n"))
+
+    def test_name_on_the_next_line(self):
+        self.assertEqual(["nextLine"], self.names("theorem\n  nextLine : True := trivial\n"))
+        self.assertEqual(["viaDoc"], self.names("/-- doc -/\ntheorem\n\n  viaDoc : True := trivial\n"))
+
+    def test_universe_suffix_and_primes(self):
+        self.assertEqual(["univ"], self.names("theorem univ.{u} (a : Sort u) : True := trivial\n"))
+        self.assertEqual(["univ2"], self.names("theorem univ2.{u, v} : True := trivial\n"))
+        self.assertEqual(["primed'"], self.names("theorem primed' : True := trivial\n"))
+        self.assertEqual(["ok!", "ok?"], self.names("theorem ok! : True := trivial\ntheorem ok? : True := trivial\n"))
+        self.assertEqual(["Ünï.θ₁"], self.names("theorem Ünï.θ₁ : True := trivial\n"))
+
+    def test_scopes(self):
+        text = (
+            "namespace «Odd Space»\n"
+            "theorem inner : True := trivial\n"
+            "end «Odd Space»\n"
+            "noncomputable section\n"
+            "theorem inSection : True := trivial\n"
+            "end\n"
+            "mutual\n"
+            "theorem m1 : True := trivial\n"
+            "end\n"
+            "namespace A\n"
+            "theorem afterMutual : True := trivial\n"
+            "theorem _root_.rooted : True := trivial\n"
+            "end A\n"
+            "theorem top : True := trivial\n"
+        )
+        self.assertEqual(
+            ["«Odd Space».inner", "inSection", "m1", "A.afterMutual", "rooted", "top"], self.names(text))
+
+    def test_modifiers_attributes_and_open_in(self):
+        text = (
+            "@[simp] theorem withAttr : True := trivial\n"
+            "private theorem hidden : True := trivial\n"
+            "@[simp]\nprivate theorem hidden2 : True := trivial\n"
+            "protected theorem prot : True := trivial\n"
+            "open Nat in theorem viaOpen : True := trivial\n"
+            "lemma viaLemma : True := trivial\n"
+        )
+        self.assertEqual(["withAttr", "prot", "viaOpen", "viaLemma"], self.names(text))
+
+    def test_non_declarations_are_not_declarations(self):
+        text = (
+            "-- theorem commented : True := trivial\n"
+            '/- theorem blockcomment : True := trivial -/\n'
+            'def s := "theorem inString : True := trivial"\n'
+            "def x := Lean.Parser.Command.theorem\n"
+            "def theoremCount := 3\n"
+            "def mytheorem := 3\n"
+        )
+        self.assertEqual([], self.names(text))
+
+    def test_unrecognised_forms_raise(self):
+        for bad in ("theorem : True := trivial\n", "theorem $name : True := trivial\n",
+                    "theorem\n", "example (lemma : Nat) : True := trivial\n"):
+            with self.assertRaises(ap.AuditError, msg=bad):
+                self.names(bad)
+
+    def test_name_keys_match_how_lean_prints_names(self):
+        self.assertEqual(ap.name_key("«plain»"), ap.name_key("plain"))
+        self.assertEqual(ap.name_key("«end»"), ap.name_key("end"))
+        self.assertEqual(("foo", "bar baz", "qux"), ap.name_key("foo.«bar baz».qux"))
+        self.assertNotEqual(ap.name_key("a.b"), ap.name_key("«a.b»"))
+
+    def test_log_parsing_of_quoted_and_primed_names(self):
+        log = (
+            "info: X.lean:12:0: '«my thm»' does not depend on any axioms\n"
+            "info: X.lean:13:0: 'plain' does not depend on any axioms\n"
+            "info: X.lean:14:0: 'primed'' depends on axioms: [propext]\n"
+            "info: X.lean:15:0: '«Odd Space».inner' depends on axioms: [propext,\n  Classical.choice]\n"
+        )
+        parsed = ap.parse_axiom_log(log)
+        self.assertEqual(
+            {"«my thm»": set(), "plain": set(), "primed'": {"propext"},
+             "«Odd Space».inner": {"propext", "Classical.choice"}}, parsed)
+
+    def test_end_to_end_names_printed_differently_from_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "lakefile.toml").write_text('name = "v"\n', encoding="utf-8")
+            (root / "P.lean").write_text(
+                "theorem «plain» : True := trivial\ntheorem «end» : True := trivial\n"
+                "theorem «my thm» : True := trivial\n", encoding="utf-8")
+            emitted = ap.render_axiom_check([str(root)])
+            self.assertIn("#print axioms «plain»", emitted)   # source form is emitted
+            self.assertIn("#print axioms «end»", emitted)     # still needs its quotes to parse
+            log = root / "build.log"
+            log.write_text("'plain' does not depend on any axioms\n'end' does not depend on any axioms\n"
+                           "'«my thm»' depends on axioms: [propext]\n", encoding="utf-8")
+            code, out, _ = h.run_main(ap.main, ["--check-axiom-log", str(log), str(root)])
+            self.assertEqual(0, code, out)
+            log.write_text("'plain' does not depend on any axioms\n'end' does not depend on any axioms\n",
+                           encoding="utf-8")
+            code, out, _ = h.run_main(ap.main, ["--check-axiom-log", str(log), str(root)])
+            self.assertEqual(1, code)
+            self.assertIn("my thm", out)
+
+
+class FixtureProject(unittest.TestCase):
+    """tests/fixtures/lean-forms is also built with real Lean in CI, so this inventory is checked
+    against Lean's own #print axioms output there."""
+
+    FIXTURE = h.REPO / "tests" / "fixtures" / "lean-forms"
+
+    def test_committed_axiom_check_matches_what_the_script_generates(self):
+        generated = ap.render_axiom_check([str(self.FIXTURE)])
+        committed = (self.FIXTURE / "Forms" / "AxiomCheck.lean").read_text(encoding="utf-8")
+        self.assertEqual(committed, generated)
+
+    def test_every_declaration_form_is_inventoried(self):
+        names = ap.public_theorems((self.FIXTURE / "Forms" / "All.lean").read_text(encoding="utf-8"))
+        self.assertEqual(17, len(names))
+        self.assertIn("«Odd Space».inner", names)
+        self.assertIn("A.prot", names)
+        self.assertNotIn("hidden", names)
 
 
 if __name__ == "__main__":

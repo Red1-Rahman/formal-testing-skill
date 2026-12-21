@@ -23,7 +23,19 @@ without slowing the pipeline or duplicating work across operating systems.
    version. Never pipe a download into a shell, and never install an unpinned tool. The
    examples below follow this; refresh the SHAs deliberately, not automatically.
 
-## GitHub Actions: add a job to `.github/workflows/ci.yml`
+## Two patterns
+
+- **Pattern A: add a job** to the project's existing workflow. Choose it when the existing
+  triggers and path filters already suit proofs and the team wants one workflow.
+- **Pattern B: standalone workflow** (`.github/workflows/formal-verification.yml`). Choose it
+  when proofs need different triggers (path filters, a nightly run), when you want a separate
+  least-privilege `permissions` block, when slow proofs should not delay unrelated pull
+  requests, or when CI is owned by someone else.
+
+In both, run only the proof steps. Do not copy the project's unit, integration or lint jobs
+into the proof workflow; they already run elsewhere.
+
+## Pattern A: add a job to an existing workflow
 
 Action SHAs below were current when this file was written. Keep the version comment next to
 each SHA so reviewers can see what is pinned, and update them in a dedicated PR.
@@ -48,11 +60,12 @@ each SHA so reviewers can see what is pinned, and update them in a dedicated PR.
 
       # --- Lean axiom check: the authoritative escape-hatch test -----------------------
       # Lake replays `#print axioms` output from cache, so this step is cheap and always
-      # produces the report.
+      # produces the report. The log is a repository-relative file, so a developer can run
+      # exactly the same commands locally (see "Local commands").
       - name: Capture build log
         shell: bash
         working-directory: verification/lean
-        run: lake build 2>&1 | tee "$RUNNER_TEMP/lean-build.log"
+        run: lake build 2>&1 | tee ../../build.log
 
       # --- Static scan (any prover) plus the axiom report ------------------------------
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -61,7 +74,7 @@ each SHA so reviewers can see what is pinned, and update them in a dedicated PR.
       - name: Audit proofs (static scan and Lean axioms)
         run: >
           python .agents/skills/formal-testing/scripts/audit_proofs.py
-          --check-axiom-log "$RUNNER_TEMP/lean-build.log" verification/
+          --check-axiom-log build.log verification/
 
       # --- Staleness check: covered code changed since the proof was confirmed ---------
       - name: Check proofs are in sync with code
@@ -121,7 +134,88 @@ tested locally.
       # Property tests are just part of your normal test commands (pytest, cargo test, vitest).
 ```
 
+## Pattern B: standalone workflow
+
+Save as `.github/workflows/formal-verification.yml`. Adjust the `paths` to the files listed in
+`coverage.json` (`covers` and `artifact`). Keep the workflow's own path in the list, so changes
+to it are tested too. Action SHAs are the same as in Pattern A: refresh them deliberately.
+
+```yaml
+name: formal verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "verification/**"
+      - "src/**"                     # replace with the paths your proofs cover
+      - ".github/workflows/formal-verification.yml"
+  pull_request:
+    paths:
+      - "verification/**"
+      - "src/**"                     # replace with the paths your proofs cover
+      - ".github/workflows/formal-verification.yml"
+  schedule:
+    - cron: "0 3 * * *"              # nightly full run, also covers changes the filters miss
+  workflow_dispatch:
+
+permissions:
+  contents: read                     # nothing else is needed
+
+concurrency:
+  group: formal-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: formal verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0             # check_sync.py compares against earlier commits
+          persist-credentials: false # the job never pushes
+
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee  # v1.7.1
+        with:
+          lake-package-directory: verification/lean
+
+      - name: Capture build log
+        shell: bash
+        working-directory: verification/lean
+        run: lake build 2>&1 | tee ../../build.log
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Audit proofs (static scan and Lean axioms)
+        run: >
+          python .agents/skills/formal-testing/scripts/audit_proofs.py
+          --check-axiom-log build.log verification/
+
+      - name: Check proofs are in sync with code
+        run: python .agents/skills/formal-testing/scripts/check_sync.py --warn-only
+        # drop --warn-only once the team trusts it, so stale proofs block merges
+```
+
+Points to check when you adapt it:
+
+- **Required status checks and `paths`.** A workflow skipped by a path filter reports no status,
+  so a branch rule that requires this check will wait forever on pull requests that do not touch
+  those paths. If the check is required, drop the `paths` filters (the job is fast once the
+  toolchain is cached) or use a small `changes` job that always runs.
+- **Match the repository.** If its other workflows pin actions to tags, or use different
+  permissions or runners, follow them (see `references/handoff-checklist.md`).
+- **Do not duplicate** existing test, lint or CodeQL jobs here.
+- **Other provers.** Replace the Lean steps with the tool's steps from "Other tools"; keep the
+  checkout options, permissions and concurrency block.
+
 ## Local commands (Windows, macOS, Linux)
+
+These are the same commands the workflows run. They use only repository-relative files, never
+CI-only variables such as `$RUNNER_TEMP`, so anyone can reproduce a CI result locally.
 
 ```
 cd verification/lean && lake build 2>&1 | tee ../../build.log

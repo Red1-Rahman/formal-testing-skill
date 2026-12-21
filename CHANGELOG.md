@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+## 1.3.0
+
+- audit_proofs.py: every read or traversal failure, an unparseable Lean declaration and a
+  directory with no proof files now exit 2 instead of reporting a clean result. Lean theorem
+  discovery handles quoted names, multi-line declarations, universe suffixes, mutual and
+  noncomputable section blocks. Names are matched by canonical form.
+- check_sync.py: any failing or timed-out git command exits 2 (also with --warn-only).
+  --mark-synced and the normal check verify that targets are committed in HEAD.
+- Removed empty except handlers in both scripts.
+- New: assets/tier0 property-test template, references/handoff-checklist.md, standalone
+  workflow pattern, required ledger fields. Added a real-Lean fixture and tests.
+
 ## 1.2.0
 
 - `audit_proofs.py`: `--emit-axiom-check` now writes only a `.lean` file inside a Lean

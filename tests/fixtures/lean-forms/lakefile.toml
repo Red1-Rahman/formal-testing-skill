@@ -1,0 +1,5 @@
+name = "forms"
+defaultTargets = ["Forms"]
+
+[[lean_lib]]
+name = "Forms"

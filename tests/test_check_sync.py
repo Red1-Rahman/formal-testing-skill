@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -252,6 +253,124 @@ class MarkSynced(RepoCase):
         self.assertEqual("model assumes n < 2**32", after["notes"])
         self.assertNotEqual("UNSYNCED", after["synced_commit"])
         self.assertEqual([], [p.name for p in (self.root / "verification").glob(".coverage-*")])
+
+
+def failing(match, returncode=128, stderr="fatal: simulated failure", nth=1, timeout=False):
+    """A stand-in for subprocess.run that fails the nth git call for which match(cmd) is true."""
+    real_run = subprocess.run
+    calls = {"n": 0}
+
+    def fake(cmd, **kwargs):
+        if match(cmd):
+            calls["n"] += 1
+            if calls["n"] == nth:
+                if timeout:
+                    raise subprocess.TimeoutExpired(cmd, 60)
+                return subprocess.CompletedProcess(cmd, returncode, "", stderr)
+        return real_run(cmd, **kwargs)
+
+    return mock.patch.object(cs.subprocess, "run", side_effect=fake)
+
+
+def has(word):
+    return lambda cmd: word in cmd
+
+
+class FailClosed(RepoCase):
+    """A failing git command must never be read as "clean" or "unchanged"."""
+
+    def setUp(self):
+        super().setUp()
+        self.synced()
+
+    def assert_stops(self, ctx, expect, *argv):
+        with ctx:
+            code, out, err = self.run_sync(*argv)
+        self.assertEqual(2, code, out + err)
+        self.assertIn(expect, err)
+        self.assertNotIn("ok      buf", out)
+        self.assertNotIn("in sync", out)
+
+    def test_git_status_failure(self):
+        self.assert_stops(failing(has("status")), "git status failed")
+
+    def test_git_diff_failure(self):
+        self.assert_stops(failing(has("diff")), "git diff failed")
+
+    def test_artifact_diff_failure_is_not_discarded(self):
+        # the first diff checks covered code, the second checks the proof artifact
+        self.assert_stops(failing(has("diff"), nth=2), "git diff failed")
+
+    def test_commit_lookup_failure_is_not_read_as_missing_commit(self):
+        self.assert_stops(failing(lambda c: "--verify" in c and "--quiet" in c), "git rev-parse failed")
+
+    def test_ls_tree_failure(self):
+        self.assert_stops(failing(has("ls-tree")), "git ls-tree failed")
+
+    def test_timeout(self):
+        self.assert_stops(failing(has("diff"), timeout=True), "timed out")
+
+    def test_warn_only_does_not_hide_a_git_failure(self):
+        self.assert_stops(failing(has("status")), "git status failed", "--warn-only")
+
+    def test_git_missing(self):
+        with mock.patch.object(cs.shutil, "which", return_value=None):
+            code, _, err = self.run_sync()
+        self.assertEqual(2, code)
+        self.assertIn("not found", err)
+
+    def test_mark_synced_head_lookup_failure_writes_nothing(self):
+        before = (self.root / "verification" / "coverage.json").read_text(encoding="utf-8")
+        with failing(lambda c: "rev-parse" in c and "HEAD" in c):
+            code, _, err = self.run_sync("--mark-synced", "buf")
+        self.assertEqual(2, code)
+        self.assertIn("git rev-parse failed", err)
+        self.assertEqual(before, (self.root / "verification" / "coverage.json").read_text(encoding="utf-8"))
+
+    def test_mark_synced_status_failure_writes_nothing(self):
+        before = (self.root / "verification" / "coverage.json").read_text(encoding="utf-8")
+        with failing(has("status")):
+            code, _, err = self.run_sync("--mark-synced", "buf")
+        self.assertEqual(2, code)
+        self.assertEqual(before, (self.root / "verification" / "coverage.json").read_text(encoding="utf-8"))
+
+
+class InHead(RepoCase):
+    def test_in_head(self):
+        self.write("we*rd/x.txt", "x\n")
+        self.commit("glob chars")
+        self.assertTrue(cs.in_head(self.root, "src/a.rs"))
+        self.assertTrue(cs.in_head(self.root, "src"))
+        self.assertTrue(cs.in_head(self.root, "we*rd"))
+        self.assertFalse(cs.in_head(self.root, "src/*"))      # pathspec magic is literal
+        self.assertFalse(cs.in_head(self.root, "src/a"))      # a prefix is not a match
+        self.assertFalse(cs.in_head(self.root, "nope.rs"))
+
+    def make_entry_for(self, rel_artifact: str) -> None:
+        self.save([{**self.entry, "artifact": rel_artifact}])
+        self.commit("entry")
+
+    def test_mark_synced_refuses_an_ignored_artifact(self):
+        self.write(".gitignore", "verification/lean/Ignored.lean\n")
+        self.write("verification/lean/Ignored.lean", "theorem i : True := trivial\n")
+        self.commit("ignore")
+        self.make_entry_for("verification/lean/Ignored.lean")
+        before = (self.root / "verification" / "coverage.json").read_text(encoding="utf-8")
+        code, _, err = self.run_sync("--mark-synced", "buf")
+        self.assertEqual(1, code)
+        self.assertIn("not committed in HEAD", err)
+        self.assertIn("Ignored.lean", err)
+        self.assertEqual(before, (self.root / "verification" / "coverage.json").read_text(encoding="utf-8"))
+
+    def test_check_flags_a_synced_entry_whose_covered_path_is_ignored(self):
+        self.write(".gitignore", "secret/\n")
+        self.write("secret/model.rs", "fn m() {}\n")
+        self.commit("ignore")
+        head = cs.git(self.root, "rev-parse", "HEAD").stdout.strip()
+        self.save([{**self.entry, "covers": ["secret"], "synced_commit": head}])
+        code, out, _ = self.run_sync()
+        self.assertEqual(1, code)
+        self.assertIn("not committed in HEAD", out)
 
 
 if __name__ == "__main__":
