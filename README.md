@@ -1,4 +1,10 @@
-# formal-testing-skill
+# Formal Testing Skill
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg">
+  <img alt="Formal Testing Skill: a proof covers every length" src="assets/banner-light.svg">
+</picture>
 
 An agent skill that turns software behavior into precise specifications, proves them for
 **all** inputs instead of a handful of test cases, and runs the proofs in CI next to your
