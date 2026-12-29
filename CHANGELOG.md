@@ -9,8 +9,9 @@ Security
 - Removed installer commands from `skills/formal-testing/README.md`. The root README now
   pins the installer to `skills@1.12.2` and release tag `v1.2.1`.
 - Added `tools/skill_policy/` static policy checks, tests, and
-  `.github/workflows/skill-policy.yml` to run the checker and Snyk Agent Scan on pull
-  requests, pushes to `main`, and workflow calls.
+  `.github/workflows/skill-policy.yml` to run the checker on pull requests, pushes to
+  `main`, and workflow calls. Snyk Agent Scan runs manually on `workflow_dispatch` and is
+  non-blocking.
 
 ## 1.2.0
 

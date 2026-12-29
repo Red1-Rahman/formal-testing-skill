@@ -11,7 +11,9 @@
 `check_snyk.py` evaluates Snyk Agent Scan v0.6+ JSON output (pinned to v0.7.5 in
 `.github/workflows/skill-policy.yml`). It fails on scanner exit codes other than 0 or 1, on
 `is_failure` errors, when no skill result is reported, and on any risk not listed in
-`accepted-findings.json`.
+`accepted-findings.json`. In GitHub Actions, the Snyk job runs only on `workflow_dispatch`
+and is non-blocking; the static policy job remains the required check on pull requests,
+pushes to `main`, and workflow calls.
 
 ## Accepted findings
 

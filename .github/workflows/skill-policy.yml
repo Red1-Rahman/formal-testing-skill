@@ -6,9 +6,7 @@ on:
     branches:
       - main
   workflow_call:
-    secrets:
-      SNYK_TOKEN:
-        required: false
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,9 +29,10 @@ jobs:
         run: python tools/skill_policy/check_policy.py
 
   snyk-agent-scan:
-    name: Snyk Agent Scan
-    # Fork pull requests are skipped visibly as a skipped job: SNYK_TOKEN is not available to them.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: Snyk Agent Scan (manual, non-blocking)
+    # Manual only and non-blocking: Snyk's public API can hit daily usage limits.
+    if: github.event_name == 'workflow_dispatch'
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
