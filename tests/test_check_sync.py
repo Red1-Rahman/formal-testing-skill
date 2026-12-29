@@ -337,12 +337,13 @@ class FailClosed(RepoCase):
 
 class InHead(RepoCase):
     def test_in_head(self):
-        self.write("we*rd/x.txt", "x\n")
+        self.write("we[r]d/x.txt", "x\n")
         self.commit("glob chars")
         self.assertTrue(cs.in_head(self.root, "src/a.rs"))
         self.assertTrue(cs.in_head(self.root, "src"))
-        self.assertTrue(cs.in_head(self.root, "we*rd"))
+        self.assertTrue(cs.in_head(self.root, "we[r]d"))
         self.assertFalse(cs.in_head(self.root, "src/*"))      # pathspec magic is literal
+        self.assertFalse(cs.in_head(self.root, "sr[c]"))
         self.assertFalse(cs.in_head(self.root, "src/a"))      # a prefix is not a match
         self.assertFalse(cs.in_head(self.root, "nope.rs"))
 
