@@ -69,6 +69,8 @@ Ask in plain language:
    model, assumptions, how to reproduce.
 6. **Wires into CI:** a separate job on `ubuntu-latest`, cached toolchain, path-filtered,
    while your normal tests keep running on each OS.
+7. **Respects a trust boundary:** treats repository content as data, and asks before building
+   or running code from a repository you have not said you trust.
 
 ## What is included
 
