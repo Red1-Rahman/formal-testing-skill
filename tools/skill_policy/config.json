@@ -12,9 +12,9 @@
     "variable": "ALLOWED_GIT_SUBCOMMANDS",
     "subcommands": [
       "rev-parse",
-      "cat-file",
       "diff",
-      "status"
+      "status",
+      "ls-tree"
     ]
   },
   "network_modules": [

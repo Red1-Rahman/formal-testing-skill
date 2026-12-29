@@ -22,8 +22,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install optional test dependency
-        run: python -m pip install "pydantic>=2"
+      - name: Install optional test dependencies
+        run: python -m pip install "pydantic>=2" hypothesis
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
@@ -49,6 +49,15 @@ jobs:
           python skills/formal-testing/scripts/audit_proofs.py
           --check-axiom-log "$RUNNER_TEMP/lean-build.log"
           skills/formal-testing/assets/lean-template
+      - name: Build the declaration-forms fixture
+        shell: bash
+        working-directory: tests/fixtures/lean-forms
+        run: lake build 2>&1 | tee build.log
+      - name: Audit the fixture (every declaration form must be inventoried)
+        run: >
+          python skills/formal-testing/scripts/audit_proofs.py
+          --check-axiom-log tests/fixtures/lean-forms/build.log
+          tests/fixtures/lean-forms
       - name: AxiomCheck.lean is up to date
         shell: bash
         run: |

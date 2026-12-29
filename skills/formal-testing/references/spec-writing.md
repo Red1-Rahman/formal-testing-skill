@@ -9,6 +9,7 @@ is the hard part; proving is mostly mechanics. Do this before touching a prover.
 3. Worked example: copy bytes from a source into a buffer
 4. How specs lie (vacuity traps)
 5. Trust ledger and coverage record
+6. Tier 0 property tests: assertion checklist
 
 ## 1. Property catalogue
 
@@ -80,19 +81,34 @@ Two files live in `verification/`: a human ledger and a machine-readable coverag
 ```markdown
 # Verification ledger
 
-| Component | Property (English) | Tool/version | Verified artifact | Assumptions | Status |
-|---|---|---|---|---|---|
-| copy_into (src/buf.rs) | success iff in bounds; window = src prefix; outside unchanged | Lean 4.37.1 | MODEL: lean/Verification/CopyBuffer.lean (mirrors src/buf.rs:copy_into) | 8-bit bytes, lengths unbounded Nat, single thread | proved, no sorry |
+| Component | Property (preconditions and quantifiers) | Evidence | Tool/version | Verified artifact | Assumptions (platform, rounding) | Status |
+|---|---|---|---|---|---|---|
+| copy_into (src/buf.rs) | For every `src`, `dst` and `offset` with `offset <= len(dst)`: the call succeeds iff `len(src) <= len(dst) - offset`; on success `dst[offset .. offset + len(src)] == src` and every other byte of `dst` is unchanged | exact model proof | Lean 4.37.1 | MODEL: lean/Verification/CopyBuffer.lean (mirrors src/buf.rs:copy_into) | 8-bit bytes, lengths unbounded Nat, single thread, no floating point | proved, no sorry |
 
-## Not covered
+## Known limits
 - Behavior of the allocator, OS I/O errors, concurrency.
 - Equivalence of model and Rust source (checked by review and by tests/unit/test_buf.rs).
 
-## Reproduce
+## Reproduce (runs on a developer machine; no CI-only variables)
 cd verification/lean && lake build 2>&1 | tee ../../build.log
 python .agents/skills/formal-testing/scripts/audit_proofs.py --check-axiom-log build.log verification/
 python .agents/skills/formal-testing/scripts/check_sync.py
 ```
+
+Required ledger fields, so the ledger cannot claim more than was checked:
+
+- **Preconditions and quantifiers.** Write every property as "for every X with Y, Z". Never state a
+  conditional property without its condition ("if the current step is reached, ..." is not a
+  property until it says when the step is reached).
+- **Evidence type**, one of: *exact model proof* (a prover checked a model), *sampled agreement*
+  (the real code agrees with a model on N generated inputs; Tier 0, not a proof), or
+  *machine-boundary contract* (behavior of the real arithmetic: IEEE-754 rounding, overflow,
+  signed zero, NaN). These are different claims. Sampled agreement with an exact model says
+  nothing about floating-point boundary behavior, so list that separately.
+- **Assumptions**: platform, integer width, rounding mode, allocator, concurrency.
+- **Known limits**: what was not covered and why.
+- **Reproduction commands that run locally**. Do not depend on CI-only variables such as
+  `$RUNNER_TEMP` or `${{ ... }}`; write logs to a repository-relative file such as `build.log`.
 
 ### 5b. Coverage record (`verification/coverage.json`)
 
@@ -134,3 +150,30 @@ python .agents/skills/formal-testing/scripts/check_sync.py
   `scripts/validate_coverage.py` (typed models, clear error messages, `--json-schema` for
   editor support). It enforces the same rules as `check_sync.py`, which needs only the
   standard library.
+
+## 6. Tier 0 property tests: assertion checklist
+
+Tier 0 checks the real code on many generated inputs. It is cheap and worth doing, but only
+if the assertions are strong. Start from `assets/tier0/test_properties_template.py`, which is
+runnable and shows each item below. Before calling a property test done:
+
+1. **State the precondition and the quantifier in the property sentence and in the code.**
+   "For every non-empty `scores`, every candidate whose score equals the maximum is selected."
+   Encode the precondition in the strategy (or `assume`), and put it in the docstring too.
+2. **Ties need `all`, never `any`.** Assert that every tied candidate is handled. A check like
+   `any(result.values())` passes even when only one of several tied winners is selected.
+3. **Test the boundary on purpose.** For `<=` versus `<`, test the boundary value itself and
+   the next representable value on each side (`math.nextafter` in Python,
+   `Number.EPSILON`-style steps or `Math.nextUp` equivalents elsewhere). Also test `0.0` and
+   `-0.0`, infinities and NaN when the inputs can be floating point.
+4. **Keep evidence kinds separate.** A test that the real code equals an exact model (integers
+   or rationals) is *exact-model equivalence*. A test of how the machine rounds, overflows or
+   orders floats is a *machine-boundary contract*. Name them differently, and never let the
+   first stand in for the second. If the real code rounds, an exact model will disagree at some
+   inputs: pin one such input as a documented divergence instead of hiding it.
+5. **Mutation-check the harness.** Keep at least one deliberately wrong implementation per
+   property (strict instead of non-strict comparison, `any` instead of `all`, dropped tie, off
+   by one value) and assert that the property rejects it. Make sure the example corpus includes
+   a near miss, or a mutant will slip through. A property that cannot fail proves nothing.
+6. **Make runs repeatable.** Use a fixed seed or `derandomize=True` in CI, and record the number
+   of examples in the ledger as "sampled", not "proved".

@@ -6,7 +6,6 @@ on:
     branches:
       - main
   workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,50 +26,3 @@ jobs:
         run: python -m pip install --requirement tools/skill_policy/requirements.txt
       - name: Run static skill policy checks
         run: python tools/skill_policy/check_policy.py
-
-  snyk-agent-scan:
-    name: Snyk Agent Scan (manual, non-blocking)
-    # Manual only and non-blocking: Snyk's public API can hit daily usage limits.
-    if: github.event_name == 'workflow_dispatch'
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Require SNYK_TOKEN
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: |
-          if [ -z "${SNYK_TOKEN}" ]; then
-            echo "::error title=SNYK_TOKEN missing::Configure the SNYK_TOKEN repository secret before running this workflow."
-            exit 1
-          fi
-      - name: Install pinned Snyk Agent Scan
-        run: python -m pip install "snyk-agent-scan==0.7.5"
-      - name: Run Snyk Agent Scan and enforce accepted findings
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: |
-          set +e
-          snyk-agent-scan scan \
-            --ci \
-            --dangerously-run-mcp-servers \
-            --json \
-            skills/formal-testing \
-            > "$RUNNER_TEMP/snyk-scan.json" \
-            2> "$RUNNER_TEMP/snyk-scan.err"
-          status=$?
-          set -e
-          if [ -s "$RUNNER_TEMP/snyk-scan.err" ]; then
-            cat "$RUNNER_TEMP/snyk-scan.err" >&2
-          fi
-          echo "Snyk Agent Scan exit code: $status"
-          python tools/skill_policy/check_snyk.py \
-            --scan "$RUNNER_TEMP/snyk-scan.json" \
-            --exit-code "$status" \
-            --accepted tools/skill_policy/accepted-findings.json

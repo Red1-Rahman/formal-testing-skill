@@ -27,7 +27,7 @@ not tied to any language or agent.
 
 **Codex, OpenCode, Cursor, GitHub Copilot, Antigravity and others**
 ```
-npx skills@1.12.2 add Red1-Rahman/formal-testing-skill#v1.2.1
+npx skills@1.12.2 add Red1-Rahman/formal-testing-skill#v1.3.0
 ```
 Add `-g` to install globally, or `-a codex -a claude-code` to choose specific agents.
 
@@ -77,19 +77,23 @@ skills/formal-testing/
 ├── SKILL.md                  workflow the agent follows
 ├── README.md                 notes for humans
 ├── references/
-│   ├── spec-writing.md       properties, vacuity traps, ledger template
+│   ├── spec-writing.md       properties, vacuity traps, ledger template, Tier 0 checklist
 │   ├── tool-selection.md     tool choice by language
 │   ├── lean4.md              Lean 4 setup, modelling, tactics
-│   └── ci-integration.md     GitHub Actions recipes
-├── assets/lean-template/     compile-tested Lean 4 project (buffer-copy proof)
+│   ├── ci-integration.md     GitHub Actions recipes (add a job, or standalone workflow)
+│   └── handoff-checklist.md  pre-handoff quality gate for generated artifacts
+├── assets/
+│   ├── lean-template/        compile-tested Lean 4 project (buffer-copy proof)
+│   └── tier0/                runnable property-test template (Hypothesis)
 └── scripts/
     ├── audit_proofs.py       escape-hatch scan plus Lean axiom report check (Python 3, any OS)
     ├── check_sync.py         flags proofs whose covered code changed (needs git)
     └── validate_coverage.py  optional Pydantic validator for coverage.json
 
 tests/                        unit tests for the scripts (python -m unittest discover -s tests)
-tools/skill_policy/           repository policy checker and accepted Snyk findings list
-.github/workflows/skill-policy.yml  static policy checks and Snyk Agent Scan
+                              plus tests/fixtures/lean-forms, built with real Lean in CI
+tools/skill_policy/           static policy checker for the shipped skill
+.github/workflows/skill-policy.yml  static policy checks
 SECURITY.md                   what the scripts execute and what they never do
 ```
 
