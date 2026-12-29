@@ -4,6 +4,19 @@
 
 ## 1.3.0
 
+Security
+- Added a `Trust boundary` section to `SKILL.md` and aligned unattended guidance so
+  repository content is treated as data and untrusted code is not built or run without the
+  user's approval. Section 8 and `references/handoff-checklist.md` now run repository lint,
+  tests, or other gates only when the user has said they trust the repository.
+- Removed installer commands from `skills/formal-testing/README.md`. The root README now
+  pins the installer to `skills@1.12.2` and release tag `v1.3.0`.
+- Added `tools/skill_policy/` static policy checks, tests, and
+  `.github/workflows/skill-policy.yml` to run the checker on pull requests, pushes to
+  `main`, and workflow calls. CI runs only these checks, so passing CI does not mean W011
+  or W012 are cleared.
+
+Correctness
 - audit_proofs.py: every read or traversal failure, an unparseable Lean declaration and a
   directory with no proof files now exit 2 instead of reporting a clean result. Lean theorem
   discovery handles quoted names, multi-line declarations, universe suffixes, mutual and
@@ -11,6 +24,8 @@
 - check_sync.py: any failing or timed-out git command exits 2 (also with --warn-only).
   --mark-synced and the normal check verify that targets are committed in HEAD.
 - Removed empty except handlers in both scripts.
+
+Other
 - New: assets/tier0 property-test template, references/handoff-checklist.md, standalone
   workflow pattern, required ledger fields. Added a real-Lean fixture and tests.
 

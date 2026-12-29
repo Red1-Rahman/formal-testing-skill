@@ -27,7 +27,7 @@ not tied to any language or agent.
 
 **Codex, OpenCode, Cursor, GitHub Copilot, Antigravity and others**
 ```
-npx skills add Red1-Rahman/formal-testing-skill
+npx skills@1.12.2 add Red1-Rahman/formal-testing-skill#v1.3.0
 ```
 Add `-g` to install globally, or `-a codex -a claude-code` to choose specific agents.
 
@@ -92,6 +92,8 @@ skills/formal-testing/
 
 tests/                        unit tests for the scripts (python -m unittest discover -s tests)
                               plus tests/fixtures/lean-forms, built with real Lean in CI
+tools/skill_policy/           static policy checker for the shipped skill
+.github/workflows/skill-policy.yml  static policy checks
 SECURITY.md                   what the scripts execute and what they never do
 ```
 
@@ -102,8 +104,10 @@ source prefix, bytes before and after the window untouched.
 ## Requirements
 
 Python 3.9 or later for the scripts, and git for `check_sync.py`. Nothing else is needed;
-`validate_coverage.py` additionally needs Pydantic v2 and is optional. Provers (Lean and so
-on) are installed separately, with your approval and at pinned versions.
+`validate_coverage.py` additionally needs Pydantic v2 and is optional. The repository policy
+checker in `tools/skill_policy/` needs Python 3.10 or later and the pinned Pydantic version
+in `tools/skill_policy/requirements.txt`. Provers (Lean and so on) are installed separately,
+with your approval and at pinned versions.
 
 ## Honest limits
 

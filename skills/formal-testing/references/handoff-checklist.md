@@ -5,9 +5,14 @@ workflow files, and any change to the covered source. The goal is that review fi
 questions, not lint, static-analysis or error-handling problems the project's own tools
 would have caught.
 
-## 1. Find and run the repository's own gates
+Run the repository's own lint, tests, or other gates only if the user has said they trust the
+repository. Otherwise ask first, or if unattended, do not run them and say so in the report.
 
-Look for them before writing code, and run them on every file you added or changed:
+## 1. Find the repository's own gates
+
+Look for them before writing code. Run them on every file you added or changed only if the
+user has said they trust the repository. Otherwise ask first, or if unattended, do not run
+them and say so in the report. Gates to look for:
 
 - Lint and format: `pyproject.toml` (ruff, flake8, pylint, black), `.eslintrc`, `rustfmt.toml`,
   `.pre-commit-config.yaml`, `Makefile`, `tox.ini`, `noxfile.py`, `package.json` scripts.
@@ -39,8 +44,10 @@ usual rules by hand (section 2).
 
 ## 3. Exercise the error paths
 
-For each script you generated or adapted, run it against hostile and broken inputs and confirm
-a nonzero exit with a clear message, never a clean result:
+When the user has said they trust the repository, run each script you generated or adapted
+against hostile and broken inputs and confirm a nonzero exit with a clear message, never a
+clean result. Otherwise ask first, or if unattended, do not run these checks and say so in the
+report. Inputs to exercise:
 
 - an unreadable file and an unreadable directory;
 - a missing path and an empty directory (zero files must not report success);
@@ -64,5 +71,7 @@ Read the existing workflows first, then make the new one agree with them:
 
 ## 5. Run everything and report what ran
 
-Run the repository's checks plus your new tests, then list in the report what ran and passed,
-what you could not run, and why. Do not describe a gate as passed if you only reasoned about it.
+Run the repository's checks plus your new tests only if the user has said they trust the
+repository. Otherwise ask first, or if unattended, do not run them and say so in the report.
+When checks run, list in the report what ran and passed, what you could not run, and why. Do
+not describe a gate as passed if you only reasoned about it.

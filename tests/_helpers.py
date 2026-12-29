@@ -10,9 +10,11 @@ REPO = Path(__file__).resolve().parent.parent
 SKILL = REPO / "skills" / "formal-testing"
 SCRIPTS = SKILL / "scripts"
 TEMPLATE = SKILL / "assets" / "lean-template"
+POLICY = REPO / "tools" / "skill_policy"
 
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
+for _path in (SCRIPTS, POLICY):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 
 def run_main(main, argv: list[str]) -> tuple[int, str, str]:
