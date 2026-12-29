@@ -62,6 +62,12 @@ or download-and-run commands (except the two documented template placeholders li
 `tools/skill_policy/config.json`), no network imports in skill scripts, no change to the
 `check_sync.py` git subcommand allowlist, and a `Trust boundary` section in `SKILL.md`.
 
+CI runs this static policy check as the required check on pull requests, pushes to `main`,
+and workflow calls. Snyk Agent Scan runs only on manual `workflow_dispatch` and has
+`continue-on-error: true`, so usage-limit or scanner failures do not block the workflow.
+Passing CI therefore does not mean Snyk findings W011 or W012 are cleared; review the manual
+Snyk scan separately.
+
 ## Reporting a problem
 
 Open an issue on the repository, or contact the author through the profile linked in
