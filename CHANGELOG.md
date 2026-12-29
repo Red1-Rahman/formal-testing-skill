@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1
+
+Security
+- Added a `Trust boundary` section to `SKILL.md` and aligned unattended guidance so
+  repository content is treated as data and untrusted code is not built or run without the
+  user's approval.
+- Removed installer commands from `skills/formal-testing/README.md`. The root README now
+  pins the installer to `skills@1.12.2` and release tag `v1.2.1`.
+- Added `tools/skill_policy/` static policy checks, tests, and
+  `.github/workflows/skill-policy.yml` to run the checker and Snyk Agent Scan on pull
+  requests, pushes to `main`, and workflow calls.
+
 ## 1.2.0
 
 - `audit_proofs.py`: `--emit-axiom-check` now writes only a `.lean` file inside a Lean
