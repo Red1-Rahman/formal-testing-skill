@@ -19,12 +19,14 @@ HEAD. It refuses if covered files or the proof artifact have uncommitted changes
 
 Security notes (see SECURITY.md): the only external program run is `git`, located with
 shutil.which, called with an argument list (never a shell), a timeout, literal pathspecs and
-a fixed set of read-only subcommands. `synced_commit` must be a hex hash and every path must be
+a fixed set of read-only subcommands (rev-parse, diff, status, ls-tree). `synced_commit` must be a hex hash and every path must be
 repository-relative with no `..`, so a hostile coverage.json cannot inject git options or
 reach outside the repository. The script makes no network calls and writes only the coverage
 file, and only with --mark-synced.
 
-Exit codes: 0 ok, 1 stale/problem, 2 usage error.
+Exit codes: 0 ok, 1 stale or problem found, 2 the check could not run (bad usage, git failed
+or timed out). A failing git command is never read as "unchanged": it stops the check with
+exit code 2, even with --warn-only.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
 UNSYNCED = "UNSYNCED"
 SHA_RE = re.compile(r"[0-9a-fA-F]{7,64}")
@@ -44,11 +47,15 @@ ID_RE = re.compile(r"[A-Za-z0-9_.\-]+")
 REQUIRED = ("id", "property", "tool", "artifact", "covers", "synced_commit")
 OPTIONAL = ("notes",)
 GIT_TIMEOUT_SECONDS = 60
-ALLOWED_GIT_SUBCOMMANDS = frozenset({"rev-parse", "cat-file", "diff", "status"})  # all read-only
+ALLOWED_GIT_SUBCOMMANDS = frozenset({"rev-parse", "diff", "status", "ls-tree"})  # all read-only
 
 
 class UsageError(Exception):
     """Bad input or environment. Reported as exit code 2."""
+
+
+class GitError(UsageError):
+    """A git command failed, timed out or could not start. Never treated as a clean result."""
 
 
 def _subcommand(args: tuple[str, ...]) -> str:
@@ -59,19 +66,37 @@ def _subcommand(args: tuple[str, ...]) -> str:
 
 
 def git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Run one allow-listed, read-only git subcommand without a shell."""
+    """Run one allow-listed, read-only git subcommand without a shell.
+
+    Raises GitError if git is missing, cannot start or times out. A nonzero exit status is
+    returned to the caller, which must decide what it means (see git_ok).
+    """
     exe = shutil.which("git")
     if exe is None:
-        raise UsageError("git was not found on PATH")
+        raise GitError("git was not found on PATH")
     sub = _subcommand(args)
     if sub not in ALLOWED_GIT_SUBCOMMANDS:
-        raise UsageError(f"internal error: git subcommand not allowed: {sub!r}")
+        raise GitError(f"internal error: git subcommand not allowed: {sub!r}")
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
-    return subprocess.run(
-        [exe, "--literal-pathspecs", "-c", "core.quotepath=off", *args],
-        cwd=str(cwd), capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
-        check=False, env=env,
-    )
+    try:
+        return subprocess.run(
+            [exe, "--literal-pathspecs", "-c", "core.quotepath=off", *args],
+            cwd=str(cwd), capture_output=True, text=True, timeout=GIT_TIMEOUT_SECONDS,
+            check=False, env=env,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise GitError(f"git {sub} timed out after {GIT_TIMEOUT_SECONDS} seconds") from e
+    except OSError as e:
+        raise GitError(f"git {sub} could not run: {e}") from e
+
+
+def git_ok(cwd: Path, *args: str) -> str:
+    """Run git and return stdout, or raise GitError on any nonzero exit status."""
+    r = git(cwd, *args)
+    if r.returncode != 0:
+        detail = r.stderr.strip() or f"exit status {r.returncode}"
+        raise GitError(f"git {_subcommand(args)} failed: {detail}")
+    return r.stdout
 
 
 def repo_root(start: Path) -> Path:
@@ -98,7 +123,7 @@ def repo_relative(value: object) -> str | None:
     return "/".join(parts)
 
 
-def validate_entry(e: object, index: int) -> tuple[dict | None, list[str]]:
+def validate_entry(e: object, index: int) -> tuple[dict[str, Any] | None, list[str]]:
     errs: list[str] = []
     if not isinstance(e, dict):
         return None, [f"entry {index}: must be an object"]
@@ -138,7 +163,7 @@ def validate_entry(e: object, index: int) -> tuple[dict | None, list[str]]:
     return {**e, "artifact": art, "covers": covers, "synced_commit": sc.strip()}, []
 
 
-def load(path: Path) -> dict:
+def load(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
@@ -155,14 +180,23 @@ def load(path: Path) -> dict:
 # --------------------------------------------------------------------------------------
 
 def commit_exists(root: Path, commit: str) -> bool:
-    return git(root, "cat-file", "-e", f"{commit}^{{commit}}").returncode == 0
+    """True if `commit` names a commit. Exit status 1 means "no such commit"; anything else
+    nonzero is a real git failure and raises GitError."""
+    r = git(root, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{commit}^{{commit}}")
+    if r.returncode == 0:
+        return True
+    if r.returncode == 1 and not r.stderr.strip():
+        return False
+    raise GitError(f"git rev-parse failed: {r.stderr.strip() or f'exit status {r.returncode}'}")
 
 
 def dirty_paths(root: Path, paths: list[str]) -> list[str]:
-    """Paths with staged, unstaged or untracked changes. Renames report both names."""
-    r = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *paths)
-    records = r.stdout.split("\0")
-    out: list[str] = []
+    """Paths with staged, unstaged or untracked changes. Renames report both names.
+
+    Raises GitError if git status fails (a failure must not look like "clean")."""
+    out = git_ok(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", *paths)
+    records = out.split("\0")
+    names: list[str] = []
     i = 0
     while i < len(records):
         rec = records[i]
@@ -170,35 +204,49 @@ def dirty_paths(root: Path, paths: list[str]) -> list[str]:
         if len(rec) < 4:
             continue
         xy, name = rec[:2], rec[3:]
-        out.append(name)
+        names.append(name)
         if "R" in xy or "C" in xy:
             if i < len(records) and records[i]:
-                out.append(records[i])  # original path of the rename or copy
+                names.append(records[i])  # original path of the rename or copy
             i += 1
-    return sorted(set(out))
+    return sorted(set(names))
 
 
 def changed_since(root: Path, commit: str, paths: list[str]) -> tuple[list[str], str | None]:
-    """Files among `paths` that differ from `commit`, committed or not. Second item is an error."""
+    """Files among `paths` that differ from `commit`, committed or not.
+
+    Returns (files, None), or ([], message) when the commit is simply not in this clone (for
+    example a shallow checkout). Any git failure raises GitError instead.
+    """
     if not commit_exists(root, commit):
         return [], f"commit {commit[:12]} not found (shallow clone? use fetch-depth: 0)"
-    d = git(root, "diff", "--name-only", "--no-renames", "-z", commit, "HEAD", "--", *paths)
-    if d.returncode != 0:
-        return [], f"git diff failed: {d.stderr.strip()}"
-    files = {x for x in d.stdout.split("\0") if x}
+    out = git_ok(root, "diff", "--name-only", "--no-renames", "-z", commit, "HEAD", "--", *paths)
+    files = {x for x in out.split("\0") if x}
     files.update(dirty_paths(root, paths))
     return sorted(files), None
+
+
+def in_head(root: Path, path: str) -> bool:
+    """True if `path` (file or directory) is committed in HEAD.
+
+    Uses ls-tree, which prints nothing for a missing path and exits 0, so a nonzero status is
+    always a real failure (GitError). Untracked and ignored files are not in HEAD."""
+    out = git_ok(root, "ls-tree", "-z", "HEAD", "--", path)
+    return any(rec.split("\t", 1)[-1] == path for rec in out.split("\0") if rec)
 
 
 # --------------------------------------------------------------------------------------
 # Commands
 # --------------------------------------------------------------------------------------
 
-def mark_synced(root: Path, path: Path, data: dict, ids: list[str]) -> int:
-    head = git(root, "rev-parse", "HEAD").stdout.strip()
-    if not head:
+def mark_synced(root: Path, path: Path, data: dict[str, Any], ids: list[str]) -> int:
+    r = git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+    if r.returncode == 1 and not r.stderr.strip():
         print("error: repository has no commits yet", file=sys.stderr)
         return 2
+    if r.returncode != 0:
+        raise GitError(f"git rev-parse failed: {r.stderr.strip() or f'exit status {r.returncode}'}")
+    head = r.stdout.strip()
     by_id = {e.get("id"): e for e in data["entries"] if isinstance(e, dict)}
     for eid in ids:
         raw = by_id.get(eid)
@@ -219,6 +267,11 @@ def mark_synced(root: Path, path: Path, data: dict, ids: list[str]) -> int:
             print(f"refused: '{eid}' has uncommitted changes in covered files or the proof; commit first:\n  "
                   + "\n  ".join(dirty), file=sys.stderr)
             return 1
+        uncommitted = [t for t in targets if not in_head(root, t)]
+        if uncommitted:
+            print(f"refused: '{eid}' has path(s) that are not committed in HEAD (untracked or "
+                  "ignored files cannot be recorded as synced): " + ", ".join(uncommitted), file=sys.stderr)
+            return 1
         raw["synced_commit"] = head
         print(f"{eid}: synced_commit -> {head[:12]}")
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
@@ -233,7 +286,7 @@ def mark_synced(root: Path, path: Path, data: dict, ids: list[str]) -> int:
     return 0
 
 
-def check(root: Path, data: dict, warn_only: bool, strict_artifacts: bool) -> int:
+def check(root: Path, data: dict[str, Any], warn_only: bool, strict_artifacts: bool) -> int:
     problems = 0
     seen: set[str] = set()
     for idx, raw in enumerate(data["entries"]):
@@ -266,6 +319,13 @@ def check(root: Path, data: dict, warn_only: bool, strict_artifacts: bool) -> in
             problems += 1
             continue
 
+        not_committed = [t for t in (*entry["covers"], entry["artifact"]) if not in_head(root, t)]
+        if not_committed:
+            print(f"PROBLEM {eid}: not committed in HEAD (untracked or ignored files cannot be "
+                  f"checked for changes): {', '.join(not_committed)}")
+            problems += 1
+            continue
+
         files, err = changed_since(root, commit, entry["covers"])
         if err:
             print(f"PROBLEM {eid}: {err}")
@@ -276,7 +336,11 @@ def check(root: Path, data: dict, warn_only: bool, strict_artifacts: bool) -> in
             problems += 1
             continue
 
-        art_files, _ = changed_since(root, commit, [entry["artifact"]])
+        art_files, art_err = changed_since(root, commit, [entry["artifact"]])
+        if art_err:
+            print(f"PROBLEM {eid}: {art_err}")
+            problems += 1
+            continue
         if art_files:
             tag = "STALE  " if strict_artifacts else "REVIEW "
             print(f"{tag} {eid}: proof artifact changed since {commit[:12]} "
@@ -294,12 +358,20 @@ def check(root: Path, data: dict, warn_only: bool, strict_artifacts: bool) -> in
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def _lenient_output() -> None:
+    """Never crash while printing odd characters (for example on a Windows console).
+
+    Streams that cannot be reconfigured (for example a captured in-memory stream) have no
+    `reconfigure` method and are left as they are, which is correct for them.
+    """
     for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(errors="replace")  # type: ignore[union-attr]
-        except (AttributeError, ValueError):
-            pass
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(errors="replace")
+
+
+def main(argv: list[str] | None = None) -> int:
+    _lenient_output()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--file", help="coverage file (default: <repo root>/verification/coverage.json)")
     ap.add_argument("--warn-only", action="store_true")
@@ -315,11 +387,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.mark_synced:
             return mark_synced(root, path, data, args.mark_synced)
         return check(root, data, args.warn_only, args.strict_artifacts)
-    except UsageError as e:
+    except UsageError as e:  # includes GitError
         print(f"error: {e}", file=sys.stderr)
-        return 2
-    except subprocess.TimeoutExpired:
-        print("error: git timed out", file=sys.stderr)
         return 2
 
 

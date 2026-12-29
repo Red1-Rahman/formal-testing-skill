@@ -89,6 +89,10 @@ Rules of thumb:
   (Python, TypeScript), or when the theorem needs real mathematics. See `references/lean4.md`.
 - Mixing is normal: Tier 0 on the real code plus a Lean proof of the core algorithm beats
   either alone.
+- For Tier 0, start from `assets/tier0/test_properties_template.py` and follow the assertion
+  checklist in `references/spec-writing.md` section 6: preconditions and quantifiers, `all` for
+  ties, explicit `<=` boundaries and the next representable value, exact-model checks kept
+  apart from machine-arithmetic contracts, and mutants that the harness must reject.
 - Check that the tool is installed before promising anything. If it is not, say what to
   install, never fake verification output. Do not install tools without the user's approval:
   show the exact pinned command first (see `references/tool-selection.md`), and never pipe a
@@ -143,9 +147,12 @@ Proofs rot silently: the code changes and the proof still passes, because it was
 about the old model. Two files prevent this.
 
 - `verification/README.md` (human trust ledger): one row per verified component with the
-  property in English, tool and version, what was verified (real code or model, file and
-  function), assumptions (platform, integer width, allocator, no concurrency), known limits,
-  and how to reproduce.
+  property in English **including its preconditions and quantifiers**, the **evidence type**
+  (exact model proof, sampled agreement of the real code with a model, or machine-boundary
+  contract), tool and version, what was verified (real code or model, file and function),
+  assumptions (platform, integer width, rounding, allocator, no concurrency), known limits, and
+  **reproduction commands that run locally** (no CI-only variables such as `$RUNNER_TEMP`).
+  Template and required fields in `references/spec-writing.md`.
 - `verification/coverage.json` (machine-readable coverage record): one entry per component
   with `id`, `property`, `tool`, `artifact` (the proof/model file), `covers` (the real source
   files the proof is about) and `synced_commit` (the commit at which someone confirmed the
@@ -183,12 +190,32 @@ project's actual setup:
 - Do not let proofs replace the tests. Unit, integration and e2e tests remain the check that
   the proof's assumptions match the real system.
 
-### 8. Report
+### 8. Pre-handoff quality gate
 
-End with a short report: properties proved (English), tool and tier, real code vs model,
-assumptions, anything unproved, how to run it locally and in CI, and the spec gap and
-fidelity gap in one sentence each. Be plain about limits. If the proof found a bug, show the
-counterexample and fix the code, then add that input as a regression unit test too.
+Everything you generated or adapted (scripts, tests, workflow files, and any change to covered
+source) must pass the target repository's own checks before handoff, so reviewers do not find
+problems that the project's tooling would have found. Follow `references/handoff-checklist.md`.
+In short:
+
+- Find the repository's own gates and run them on every file you touched: lint, type check,
+  static analysis (for example a CodeQL workflow), unit tests, and the CI matrix. Say which
+  ones you could not run.
+- Exercise error paths: unreadable files and directories, missing paths, a failing or timed-out
+  subprocess, malformed and empty input. Every failure must give a nonzero exit and a message,
+  never a clean result.
+- Make the generated workflow follow the repository's conventions (permissions, action pinning,
+  path filters, runner OS) and not duplicate its existing test jobs.
+
+### 9. Report
+
+End with a short report. For each property give: the English statement with its preconditions
+and quantifiers, the evidence type (exact model proof, sampled agreement, or machine-boundary
+contract), tool and tier, real code versus model, assumptions (platform, integer width,
+rounding), known limits, and reproduction commands that run on a developer machine. Add the
+spec gap and fidelity gap in one sentence each, and what you could not run. Never describe
+sampled agreement as a proof, or an exact-model result as covering machine arithmetic. Be plain
+about limits. If the proof found a bug, show the counterexample and fix the code, then add that
+input as a regression unit test too.
 
 ## Layout this skill expects in a project
 
@@ -230,7 +257,9 @@ Never present unchecked proof text as verified.
 - `references/spec-writing.md`: turning behavior into properties, vacuity traps, ledger template, worked buffer-copy spec.
 - `references/tool-selection.md`: language to tool table, install hints, what each tool can and cannot prove.
 - `references/lean4.md`: Lean project setup, modelling patterns, tactic cheat sheet, Aeneas/hax, common errors.
-- `references/ci-integration.md`: GitHub Actions snippets, caching, tiering, local commands.
+- `references/ci-integration.md`: two GitHub Actions patterns (add a job, or a standalone workflow), caching, tiering, local commands.
+- `references/handoff-checklist.md`: the pre-handoff quality gate for generated scripts, tests and workflows.
+- `assets/tier0/test_properties_template.py`: runnable Tier 0 property-test template (Hypothesis) with ties, boundaries and mutant checks.
 - `assets/lean-template/`: compile-tested Lean 4 project with a buffer-copy proof to copy and adapt.
 - `scripts/audit_proofs.py`: scans for proof escape hatches (comment and string aware); with `--emit-axiom-check` and `--check-axiom-log` it enforces Lean's `#print axioms` report. Exits non-zero on findings.
 - `scripts/check_sync.py`: flags proofs whose covered code changed since they were last confirmed; `--mark-synced` records the new commit. Works from any directory in the repo.

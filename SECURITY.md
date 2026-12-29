@@ -8,7 +8,7 @@ page says exactly what the scripts can do, so you can review them quickly.
 | Script | External programs | Network | Writes |
 |---|---|---|---|
 | `audit_proofs.py` | none | none | only the file named by `--emit-axiom-check` (see below) |
-| `check_sync.py` | `git`, read-only subcommands only (`rev-parse`, `cat-file`, `diff`, `status`) | none | `verification/coverage.json`, only with `--mark-synced` |
+| `check_sync.py` | `git`, read-only subcommands only (`rev-parse`, `diff`, `status`, `ls-tree`) | none | `verification/coverage.json`, only with `--mark-synced` |
 | `validate_coverage.py` | none | none | none |
 
 None of them run a shell, evaluate dynamic code, import modules by name at runtime or download anything.
@@ -23,11 +23,16 @@ It is hardened as follows:
   before a process starts.
 - `--literal-pathspecs` is set, so a path such as `:(top)src` is treated as a plain name.
 - Every call has a 60 second timeout and runs with `GIT_TERMINAL_PROMPT=0`.
+- It fails closed. A git command that exits nonzero, cannot start or times out stops the check
+  with exit code 2, even with `--warn-only`. It is never read as "clean" or "unchanged". The one
+  nonzero status treated as an answer is `rev-parse --verify --quiet`, where status 1 with no
+  error text means "that commit is not in this clone".
 - `coverage.json` is treated as untrusted input. `synced_commit` must be `UNSYNCED` or a hex
   hash (so it cannot be read by git as an option such as `--output=file`). Every path must
   be repository-relative with no `..`, no drive letter and no leading slash.
 - `--mark-synced` writes the file atomically (temporary file in the same directory, then
-  rename) and refuses when covered files or the proof have uncommitted changes.
+  rename). It refuses when covered files or the proof have uncommitted changes, or when any of
+  them is not committed in HEAD (untracked and ignored files cannot be recorded as synced).
 
 Static scanners flag any use of `subprocess`. That finding is expected for this script and
 is mitigated as described. Tests in `tests/test_check_sync.py` cover the hostile-input cases.
@@ -44,6 +49,9 @@ what those paths can do:
 - While scanning a directory it does not follow symlinks, so a link inside a proof folder
   cannot make it read files outside that folder. Skipped links are reported.
 - `--allow-file` and `--check-axiom-log` must be regular files. They are only read.
+- It fails closed. A file or directory that cannot be read, a missing path, a Lean declaration it
+  cannot parse, or a directory with no proof files stops the audit with exit code 2. A read
+  failure is never reported as "no findings".
 - Static scanners flag any use of a command-line path as "path traversal". That is expected
   for a tool whose job is to open the paths it is given. The checks above are what keep it
   safe, and `tests/test_audit_proofs.py` covers them.
